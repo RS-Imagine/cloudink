@@ -6,6 +6,7 @@ use blog_core::{
 fn post(slug: &str, title: &str, draft: bool) -> Post {
     Post {
         front_matter: FrontMatter {
+            author: None,
             title: title.into(),
             slug: slug.into(),
             aliases: Vec::new(),

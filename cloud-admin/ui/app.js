@@ -33,7 +33,7 @@ async function imageUploadForm(file, options) {
   const { imageUploadForm: prepareImageUploadForm } = await imageUploadLoader;
   return prepareImageUploadForm(file, options || { compact: !keepOriginal.checked });
 }
-const fields = ['title', 'description', 'date', 'slug', 'body'];
+const fields = ['title', 'description', 'date', 'post-author', 'slug', 'body'];
 const titleField = $('title');
 const descriptionField = $('description');
 const descriptionOverflow = $('description-overflow');
@@ -454,6 +454,7 @@ async function requestApi(path, options = {}) {
 }
 function showLogin({ focus = false } = {}) {
   pendingWorkspace = null;
+  $('content-authors').replaceChildren();
   shell.close();
   $('studio-skip').hidden = true;
   motion.cancelWithin($('app-view'));
@@ -664,7 +665,17 @@ $('publish-welcome').addEventListener('click', () =>
 function badge(post) {
   return post.published ? (post.changed ? '有未发布修改' : '已发布') : '草稿';
 }
+function rememberAuthors(authors) {
+  const list = $('content-authors');
+  const known = new Set([...list.options].map((option) => option.value));
+  for (const author of authors) {
+    if (!author || known.has(author)) continue;
+    list.append(new Option(author, author));
+    known.add(author);
+  }
+}
 function renderLists() {
+  rememberAuthors(posts.map((post) => post.author));
   const hasPosts = (postCounts?.total ?? posts.length) > 0;
   const query = $('search').value.trim().toLowerCase();
   const sorted = [...posts].sort((a, b) => b.date.localeCompare(a.date));
@@ -840,6 +851,7 @@ async function refresh({ append = false } = {}) {
     if (status.textContent !== message) status.textContent = message;
   }
   site = data.site;
+  rememberAuthors(data.authors || []);
   applySiteAppearance(data.appearance || data.site);
   $('site-brand-title').textContent = data.site.title;
   for (const [slug, cached] of articleCache) {
@@ -855,6 +867,7 @@ function currentDraft() {
       title: $('title').value,
       slug: $('slug').value,
       date: $('date').value,
+      author: $('post-author').value.trim(),
       description: descriptionField.value,
       draft: true,
       ...(doc?.front_matter.updated ? { updated: doc.front_matter.updated } : {}),
@@ -892,6 +905,7 @@ function fillEditor(draft, etag) {
   descriptionField.value = draft.front_matter.description;
   descriptionField.scrollTop = 0;
   $('date').value = draft.front_matter.date;
+  $('post-author').value = draft.front_matter.author || '';
   $('slug').value = draft.front_matter.slug;
   $('slug').readOnly =
     !!etag || posts.some((p) => p.slug === draft.front_matter.slug && p.published);
@@ -1452,6 +1466,7 @@ function loadShortTools() {
           return true;
         },
         startPublish,
+        rememberAuthors,
       });
       return shortTools;
     })

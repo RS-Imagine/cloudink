@@ -6,6 +6,9 @@ use worker::wasm_bindgen_futures::JsFuture;
 use worker::web_sys::{Request, Response, Url, WorkerGlobalScope};
 use worker::worker_sys::R2Bucket;
 
+use crate::authors::{
+    POSTS_PER_PAGE, SHORTS_PER_PAGE, author_counts, author_pages, content_author,
+};
 use crate::browser_publish::{
     self, PENDING, PUBLISHED, compatible, copy, entries, generated_files, is_hash, manifest_key,
     nonnegative_integer, string_array, write_state,
@@ -363,7 +366,9 @@ async fn apply_requested_change(
 }
 
 fn required_pages(release: &JsValue) -> JsResult<Vec<String>> {
+    let site_author = attribute(&property(release, "site"), "author");
     let mut posts = Vec::new();
+    let mut post_authors = Vec::new();
     for (slug, source) in entries(&property(release, "markdown_posts")) {
         let draft = models::parse_source(source.unchecked_ref(), Kind::Post)?;
         let front = property(&draft, "front_matter");
@@ -372,9 +377,11 @@ fn required_pages(release: &JsValue) -> JsResult<Vec<String>> {
         }
         if !property(&front, "draft").is_truthy() {
             posts.push(slug);
+            let author = property(&front, "author").as_string();
+            post_authors.push(content_author(author.as_deref(), &site_author).to_owned());
         }
     }
-    let mut shorts = 0usize;
+    let mut short_authors = Vec::new();
     for (slug, source) in entries(&property(release, "markdown_shorts")) {
         let draft = models::parse_source(source.unchecked_ref(), Kind::Short)?;
         let front = property(&draft, "front_matter");
@@ -382,14 +389,30 @@ fn required_pages(release: &JsValue) -> JsResult<Vec<String>> {
             return Err(error(400, "短记地址与原稿不一致。"));
         }
         if !property(&front, "draft").is_truthy() {
-            shorts += 1;
+            let author = property(&front, "author").as_string();
+            short_authors.push(content_author(author.as_deref(), &site_author).to_owned());
         }
     }
     let mut files: Vec<_> = CORE_FILES.iter().map(|path| (*path).to_owned()).collect();
     files.extend(
-        (2..=posts.len().div_ceil(10)).map(|number| format!("post/page/{number}/index.html")),
+        (2..=posts.len().div_ceil(POSTS_PER_PAGE))
+            .map(|number| format!("post/page/{number}/index.html")),
     );
-    files.extend((2..=shorts.div_ceil(3)).map(|number| format!("shorts/page/{number}/index.html")));
+    files.extend(
+        (2..=short_authors.len().div_ceil(SHORTS_PER_PAGE))
+            .map(|number| format!("shorts/page/{number}/index.html")),
+    );
+    for (section, authors, per_page) in [
+        ("post", post_authors, POSTS_PER_PAGE),
+        ("shorts", short_authors, SHORTS_PER_PAGE),
+    ] {
+        let counts = author_counts(authors.iter().map(String::as_str), &site_author);
+        files.extend(
+            author_pages(section, counts, per_page)
+                .into_iter()
+                .map(|(_, _, path)| path),
+        );
+    }
     if property(release, "about_markdown").is_truthy() {
         files.push("about/index.html".to_owned());
     }
@@ -443,7 +466,7 @@ async fn select_render_files(
         changed.extend(
             files
                 .iter()
-                .filter(|page| page.starts_with("post/page/"))
+                .filter(|page| page.starts_with("post/page/") || page.starts_with("post/author/"))
                 .cloned(),
         );
     }
@@ -454,7 +477,9 @@ async fn select_render_files(
         changed.extend(
             files
                 .iter()
-                .filter(|page| page.starts_with("shorts/page/"))
+                .filter(|page| {
+                    page.starts_with("shorts/page/") || page.starts_with("shorts/author/")
+                })
                 .cloned(),
         );
     }

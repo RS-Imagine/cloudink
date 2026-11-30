@@ -98,6 +98,7 @@ pub async fn build(release: &JsValue, base: &JsValue, prior: &JsValue) -> JsResu
             let body: &JsString = body.unchecked_ref();
             let summary = object(&[
                 ("date", property(&front, "date")),
+                ("author", property(&front, "author")),
                 ("snippet", body.slice(0, 300).into()),
             ])?;
             set_own(&shorts, &slug, summary.into())?;
@@ -205,6 +206,10 @@ pub async fn editorial_digest(draft: &JsValue) -> JsResult<String> {
     let aliases = property(&front, "aliases");
     if property(&aliases, "length").is_truthy() {
         parts.push(&aliases);
+    }
+    let author = property(&front, "author");
+    if author.is_truthy() {
+        parts.push(&author);
     }
     digest_text(&JSON::stringify(&parts)?).await
 }

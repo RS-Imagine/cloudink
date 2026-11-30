@@ -704,6 +704,13 @@
                 maxlength="16"
             /></label>
             <label
+              >来自于<input
+                id="short-author"
+                list="content-authors"
+                maxlength="80"
+                placeholder="默认使用站点作者"
+            /></label>
+            <label
               >正文（Markdown）<textarea
                 id="short-body"
                 rows="5"
@@ -1147,7 +1154,7 @@
             <aside class="editor-information" id="editor-information">
               <details class="post-details" open="">
                 <summary>
-                  文章日期和地址
+                  文章信息
                   <span aria-hidden="true"
                     ><svg
                       width="14"
@@ -1165,6 +1172,13 @@
                 </summary>
                 <div class="details-fields">
                   <label>日期<input id="date" type="date" /></label>
+                  <label
+                    >作者<input
+                      id="post-author"
+                      list="content-authors"
+                      maxlength="80"
+                      placeholder="默认使用站点作者"
+                  /></label>
                   <div class="post-address-field">
                     <label for="slug">文章地址</label>
                     <input
@@ -1575,6 +1589,7 @@
         </section>
       </main>
     </div>
+    <datalist id="content-authors"></datalist>
     <dialog class="editor-info-dialog" id="editor-info-dialog" aria-labelledby="editor-info-title">
       <div class="editor-info-heading">
         <h2 id="editor-info-title">文章信息</h2>

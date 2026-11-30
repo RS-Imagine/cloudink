@@ -5,12 +5,13 @@ pub mod models;
 pub mod render;
 pub mod utils;
 
+mod authors;
 mod markdown;
 mod math;
 mod store;
 
 use anyhow::Result;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::Path;
 
@@ -146,6 +147,16 @@ pub fn build_site(content_root: impl AsRef<Path>, output_root: impl AsRef<Path>)
         )?;
     }
 
+    let author_lists = render::render_author_lists(&config, &posts, &shorts, &css_hash, |_| true);
+    for (path, html) in &author_lists {
+        let file = output_root.join(path);
+        fs::create_dir_all(file.parent().expect("author page directory"))?;
+        write_if_changed(file, html)?;
+    }
+    for section in ["post", "shorts"] {
+        prune_author_lists(output_root, section, &author_lists)?;
+    }
+
     // Archive page.
     let archive_dir = output_root.join("archive");
     fs::create_dir_all(&archive_dir)?;
@@ -248,6 +259,50 @@ pub fn render_preview(config: &models::SiteConfig, draft: &models::PostDraft) ->
 // ---------------------------------------------------------------------------
 // Private helpers
 // ---------------------------------------------------------------------------
+
+fn prune_author_lists(
+    output_root: &Path,
+    section: &str,
+    current: &BTreeMap<String, String>,
+) -> Result<()> {
+    let authors_root = output_root.join(section).join("author");
+    if !authors_root.is_dir() {
+        return Ok(());
+    }
+    for entry in fs::read_dir(authors_root)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some(id) = name.to_str().filter(|id| authors::is_author_id(id)) else {
+            continue;
+        };
+        if !entry.file_type()?.is_dir() {
+            continue;
+        }
+        let base = format!("{section}/author/{id}/index.html");
+        if !current.contains_key(&base) {
+            fs::remove_dir_all(entry.path())?;
+            continue;
+        }
+        let pages = entry.path().join("page");
+        if pages.is_dir() {
+            for page in fs::read_dir(pages)? {
+                let page = page?;
+                let number = page.file_name();
+                let Some(number) = number
+                    .to_str()
+                    .and_then(|number| number.parse::<usize>().ok())
+                else {
+                    continue;
+                };
+                let path = format!("{section}/author/{id}/page/{number}/index.html");
+                if page.file_type()?.is_dir() && !current.contains_key(&path) {
+                    fs::remove_dir_all(page.path())?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
 
 /// Writes `content` to `path` only when it differs from the existing file,
 /// avoiding unnecessary filesystem writes and preserving mtime on unchanged files.

@@ -389,7 +389,12 @@
     if (pathname === '/' || pathname === '') return 'home';
     if (pathname.startsWith('/shorts')) return 'shorts';
     if (pathname.startsWith('/archive')) return 'archive';
-    if (pathname === '/post' || pathname === '/post/' || pathname.startsWith('/post/page/'))
+    if (
+      pathname === '/post' ||
+      pathname === '/post/' ||
+      pathname.startsWith('/post/page/') ||
+      pathname.startsWith('/post/author/')
+    )
       return 'posts';
     if (pathname.startsWith('/about')) return 'page';
     return 'article';

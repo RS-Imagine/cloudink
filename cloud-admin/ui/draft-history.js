@@ -62,6 +62,7 @@ export function openDraftHistory({ getSlug, descriptionField, sizeEditorFields, 
         if (confirm('确定恢复到该历史快照吗？当前编辑框内容将被替换。')) {
           $('body').value = snap.draft?.body_markdown || '';
           if (snap.draft?.front_matter?.title) $('title').value = snap.draft.front_matter.title;
+          $('post-author').value = snap.draft?.front_matter?.author || '';
           if (snap.draft?.front_matter?.description)
             descriptionField.value = snap.draft.front_matter.description;
           sizeEditorFields();

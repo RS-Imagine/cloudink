@@ -1,6 +1,8 @@
 mod admin;
 mod assets;
 mod auth;
+#[path = "../../blog-core/src/authors.rs"]
+mod authors;
 mod backup;
 mod backup_jobs;
 mod browser_publish;

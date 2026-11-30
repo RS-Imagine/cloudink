@@ -20,6 +20,7 @@ fn temp() -> PathBuf {
 fn draft(slug: &str, unpublished: bool) -> PostDraft {
     PostDraft {
         front_matter: FrontMatter {
+            author: None,
             title: "中文与数学".into(),
             date: "2026-10-01".into(),
             updated: None,
@@ -300,5 +301,91 @@ fn article_batch_pages_match_native_output_and_remove_obsolete_batches() {
     content::save_post(&input, &draft("batch-20", true)).unwrap();
     build_site(&input, &output).unwrap();
     assert!(!output.join("post/page/3").exists());
+    fs::remove_dir_all(p).unwrap();
+}
+
+#[test]
+fn author_pages_use_published_bylines_and_keep_filtered_pagination() {
+    let p = temp();
+    let input = p.join("content");
+    let output = p.join("public");
+    let author = "合作者 & <友人>";
+    let id = blake3::hash(author.as_bytes()).to_hex();
+    let id = &id[..32];
+    let mut posts = serde_json::Map::new();
+    for i in 0..=11 {
+        let slug = format!("article-{i:02}");
+        let mut post = draft(&slug, false);
+        post.front_matter.author = (i > 0).then(|| format!(" {author} "));
+        post.body_markdown = "文章正文".into();
+        let path = content::save_post(&input, &post).unwrap();
+        posts.insert(slug, fs::read_to_string(path).unwrap().into());
+    }
+    fs::create_dir_all(input.join("shorts")).unwrap();
+    let mut shorts = serde_json::Map::new();
+    for i in 0..=5 {
+        let slug = format!("note-{i}");
+        let byline = match i {
+            0 => String::new(),
+            5 => "author = '未发布作者'\ndraft = true\n".to_owned(),
+            _ => format!("author = ' {author} '\n"),
+        };
+        let source = format!(
+            "+++\nslug = '{slug}'\ndate = '2026-11-0{} 14:30'\n{byline}+++\n\n短记 {i} 正文。",
+            i + 1,
+        );
+        fs::write(input.join("shorts").join(format!("{slug}.md")), &source).unwrap();
+        shorts.insert(slug, source.into());
+    }
+    let mut release = serde_json::json!({
+        "schema_version": 1, "id": "bylines", "created_at": "2026-11-30",
+        "site": SiteConfig::default(), "markdown_posts": posts, "markdown_shorts": shorts
+    });
+    build_site(&input, &output).unwrap();
+    let files = blog_core::bundle::render_release(&release.to_string()).unwrap();
+    let filtered = format!("shorts/author/{id}/");
+    let shorts_first = format!("{filtered}index.html");
+    let shorts_second = format!("{filtered}page/2/index.html");
+    let post_second = format!("post/author/{id}/page/2/index.html");
+    for path in [
+        "shorts/index.html",
+        &shorts_first,
+        &shorts_second,
+        &post_second,
+    ] {
+        assert_eq!(files[path], fs::read_to_string(output.join(path)).unwrap());
+    }
+    let all = &files["shorts/index.html"];
+    assert!(all.contains(r#"class="author-filters" aria-label="来自于"><span>来自于</span>"#));
+    assert!(all.contains("合作者 &amp; &lt;友人&gt;"));
+    assert!(all.contains("Your Name"));
+    assert!(all.contains(&format!(r#"class="short-byline" href="/{filtered}""#)));
+    let first = &files[&shorts_first];
+    assert!(first.contains("data-shorts-total=\"4\""));
+    assert!(first.contains(&format!("href=\"/{filtered}page/2/\"")));
+    assert!(!first.contains("短记 0 正文"));
+    assert!(files[&shorts_second].contains("短记 1 正文"));
+    assert!(!files[&shorts_second].contains("2026-11-01"));
+    assert!(files[&post_second].contains("/posts/article-01/"));
+    assert!(!files[&post_second].contains("/posts/article-00/"));
+    assert!(!files.values().any(|page| page.contains("未发布作者")));
+    let article = &files["posts/article-01/index.html"];
+    assert!(article.contains(r#"<meta name="author" content="合作者 &amp; &lt;友人&gt;">"#));
+    assert!(article.contains(&format!("href=\"/post/author/{id}/\"")));
+
+    release["render_paths"] = serde_json::json!([shorts_second, post_second]);
+    let selected = blog_core::bundle::render_release(&release.to_string()).unwrap();
+    assert_eq!(selected.len(), 2);
+    for (path, html) in selected {
+        assert_eq!(html, files[&path]);
+    }
+    fs::remove_file(input.join("shorts/note-4.md")).unwrap();
+    build_site(&input, &output).unwrap();
+    assert!(!output.join(&shorts_second).exists());
+    for number in 1..=3 {
+        fs::remove_file(input.join(format!("shorts/note-{number}.md"))).unwrap();
+    }
+    build_site(&input, &output).unwrap();
+    assert!(!output.join(&shorts_first).exists());
     fs::remove_dir_all(p).unwrap();
 }

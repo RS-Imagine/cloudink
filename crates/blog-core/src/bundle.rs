@@ -1,5 +1,5 @@
 //! Generate the same static pages in a browser, without filesystem access.
-use crate::{content, content_hash, models::SiteConfig, render};
+use crate::{authors::author_page_file, content, content_hash, models::SiteConfig, render};
 use anyhow::{ensure, Result};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -54,6 +54,7 @@ pub fn render_release(input: &str) -> Result<BTreeMap<String, String>> {
                         | "_release.json"
                         | "about/index.html"
                 ) || post_slug.is_some_and(|slug| release.markdown_posts.contains_key(slug))
+                    || author_page_file(&format!("/{path}")).as_deref() == Some(path)
                     || path
                         .strip_prefix("post/page/")
                         .and_then(|s| s.strip_suffix("/index.html"))
@@ -72,9 +73,11 @@ pub fn render_release(input: &str) -> Result<BTreeMap<String, String>> {
     }
     let aggregates = wants("index.html")
         || wants("post/index.html")
-        || paths
-            .as_ref()
-            .is_some_and(|paths| paths.iter().any(|p| p.starts_with("post/page/")))
+        || paths.as_ref().is_some_and(|paths| {
+            paths
+                .iter()
+                .any(|p| p.starts_with("post/page/") || p.starts_with("post/author/"))
+        })
         || wants("archive/index.html")
         || wants("search_index.json");
     let mut posts = Vec::new();
@@ -215,6 +218,24 @@ pub fn render_release(input: &str) -> Result<BTreeMap<String, String>> {
             files.insert(
                 path,
                 render::render_shorts_page(&release.site, &shorts, &css_hash, number),
+            );
+        }
+    }
+    files.extend(render::render_author_lists(
+        &release.site,
+        &posts,
+        &shorts,
+        &css_hash,
+        wants,
+    ));
+    if let Some(paths) = &paths {
+        for path in paths
+            .iter()
+            .filter(|path| path.starts_with("post/author/") || path.starts_with("shorts/author/"))
+        {
+            ensure!(
+                files.contains_key(path.as_str()),
+                "Unknown author list page"
             );
         }
     }

@@ -4,7 +4,8 @@ const CACHE_NAME = CACHE_PREFIX + 'v4';
 const READER_BUNDLES = ['/client.js', '/theme.js', '/styles.css'];
 const READER_ASSETS = [...READER_BUNDLES, '/search_index.json'];
 const READER_SECTIONS = new Set(['/', '/post/', '/shorts/', '/archive/', '/about/']);
-const LIST_PAGE = /^\/(post|shorts)\/page\/[1-9]\d*\/$/;
+const LIST_PAGE = /^(\/(post|shorts)\/(?:author\/[0-9a-f]{32}\/)?)page\/[1-9]\d*\/$/;
+const AUTHOR_LIST = /^\/(?:post|shorts)\/author\/[0-9a-f]{32}\/$/;
 const STATIC_ASSETS = ['/', ...READER_BUNDLES, '/favicon.svg', '/manifest.webmanifest'];
 const openingRefreshes = new Map();
 
@@ -82,7 +83,7 @@ async function readReaderPage(request, key, pathname) {
   if (!cached) return networkFirst(request, key, false);
 
   const revision = request.headers.get('X-CloudInk-List-Revision');
-  const list = pathname.match(LIST_PAGE)?.[1];
+  const list = pathname.match(LIST_PAGE)?.[2];
   if (revision && list) {
     // A batch from another list revision cannot extend the list already on screen.
     if ((await cached.clone().text()).includes(`data-${list}-revision="${revision}"`))
@@ -141,20 +142,21 @@ function refreshOnOpen(navigationKey) {
   );
   const pages = snapshot.then(({ keys }) => {
     const sections = [];
-    const batches = { '/post/': [], '/shorts/': [] };
+    const batches = new Map();
     for (const key of keys) {
       const url = new URL(key);
       if (url.origin !== self.location.origin) continue;
       const path = url.pathname.replace(/\/index\.html$/, '/').replace(/\/?$/, '/');
       const list = path.match(LIST_PAGE)?.[1];
-      if (list) batches[`/${list}/`].push(refresh(key, 'low'));
-      else if (READER_SECTIONS.has(path)) sections.push({ key, path });
+      if (list) {
+        if (!batches.has(list)) batches.set(list, []);
+        batches.get(list).push(refresh(key, 'low'));
+      } else if (READER_SECTIONS.has(path) || AUTHOR_LIST.test(path)) sections.push({ key, path });
     }
     // Refresh visited pagination before making the corresponding updated lists available.
     return Promise.all([
-      ...batches['/post/'],
-      ...batches['/shorts/'],
-      ...sections.map(({ key, path }) => refresh(key, 'low', Promise.all(batches[path] || []))),
+      ...[...batches.values()].flat(),
+      ...sections.map(({ key, path }) => refresh(key, 'low', Promise.all(batches.get(path) || []))),
     ]);
   });
   return Promise.allSettled([...assets, pages]);

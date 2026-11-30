@@ -352,6 +352,14 @@ const bootCloudInkClient = () => {
     });
   }
 
+  const isListBatch = (url, listRoot) => {
+    const prefix = listRoot + 'page/';
+    return (
+      url.origin === location.origin &&
+      url.pathname.startsWith(prefix) &&
+      /^[1-9]\d*\/$/.test(url.pathname.slice(prefix.length))
+    );
+  };
   const expandedPostLists = new Map();
   function mountPostList() {
     let host = document.querySelector('.post-index');
@@ -365,6 +373,7 @@ const bootCloudInkClient = () => {
     } else {
       expandedPostLists.delete(listUrl);
     }
+    const listRoot = host.dataset.listRoot || '/post/';
     const list = host.querySelector('.post-index-list');
     const next = host.querySelector('#post-list-next');
     const footer = host.querySelector('.post-index-pagination');
@@ -379,8 +388,7 @@ const bootCloudInkClient = () => {
     async function load(manual = false) {
       if (loading || disposed || next.hidden || refreshRequired) return;
       const target = new URL(next.href, location.href);
-      if (target.origin !== location.origin || !/^\/post\/page\/[1-9]\d*\/$/.test(target.pathname))
-        return;
+      if (!isListBatch(target, listRoot)) return;
       loading = true;
       automatic = true;
       request = new AbortController();
@@ -499,6 +507,7 @@ const bootCloudInkClient = () => {
       Number(host.dataset.shortsBatch || reader?.SHORTS_BATCH_SIZE || 3),
     );
     const revision = host.dataset.shortsRevision || '';
+    const listRoot = host.dataset.listRoot || '/shorts/';
     const batchHeaders = { Accept: 'text/html', 'X-CloudInk-List-Revision': revision };
     const storageKey = 'cloudink:shorts-state:' + location.pathname;
 
@@ -508,8 +517,7 @@ const bootCloudInkClient = () => {
       if (!href) return '';
       try {
         const target = new URL(href, location.href);
-        if (target.origin !== location.origin) return '';
-        if (!/^\/shorts\/page\/[1-9]\d*\/$/.test(target.pathname)) return '';
+        if (!isListBatch(target, listRoot)) return '';
         return target.pathname;
       } catch {
         return '';
@@ -527,7 +535,7 @@ const bootCloudInkClient = () => {
       const absoluteRendered = start - 1 + getCards().length;
       if (absoluteRendered >= total) return '';
       const pageNum = Math.floor(absoluteRendered / batchSize) + 1;
-      return pageNum > 1 ? '/shorts/page/' + pageNum + '/' : '';
+      return pageNum > 1 ? listRoot + 'page/' + pageNum + '/' : '';
     };
 
     let nextUrl =
@@ -565,22 +573,16 @@ const bootCloudInkClient = () => {
       card.style.height = '';
       card.style.maxHeight = '';
       card.style.overflow = '';
-      const body = card.querySelector('.short-body');
-      if (body) {
-        body.inert = false;
-        body.removeAttribute('inert');
-      }
+      for (const part of card.querySelectorAll(':scope > :is(.short-meta, .short-body)'))
+        part.removeAttribute('inert');
     };
 
     const markAsPeek = (card) => {
       card.classList.add('shorts-peek');
       card.dataset.shortsPeek = 'true';
       card.setAttribute('aria-hidden', 'true');
-      const body = card.querySelector('.short-body');
-      if (body) {
-        body.inert = true;
-        body.setAttribute('inert', '');
-      }
+      for (const part of card.querySelectorAll(':scope > :is(.short-meta, .short-body)'))
+        part.setAttribute('inert', '');
     };
 
     const preserveCardImageRatios = (card) => {
@@ -1149,7 +1151,7 @@ const bootCloudInkClient = () => {
       if (disposed || !host.isConnected || seq !== jumpSeq) return;
       if (!found || found.el.classList.contains('shorts-peek')) {
         if (updateHash && start > 1) {
-          location.assign('/shorts/#' + encodeURIComponent(rawId));
+          location.assign(listRoot + '#' + encodeURIComponent(rawId));
           return;
         }
         disarmAuto();

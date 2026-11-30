@@ -10,6 +10,7 @@ fn ordinary_markdown_needs_no_metadata_and_preserves_content() {
     assert_eq!(result.front_matter.title, "普通文章");
     assert_eq!(result.front_matter.date, "2026-10-21");
     assert_eq!(result.front_matter.description, "");
+    assert!(result.front_matter.author.is_none());
     assert!(result.front_matter.draft);
     assert_eq!(result.body_markdown, source);
 }
@@ -35,8 +36,9 @@ fn only_a_leading_real_h1_moves_to_the_title() {
 }
 #[test]
 fn optional_toml_fills_missing_fields_and_never_reuses_an_imported_address() {
-    let result = import("+++\ntitle = 'Imported'\nslug = 'existing'\ndate = 2024-02-29\ndraft = false\n+++\n\n# keep explicit title body\n");
+    let result = import("+++\ntitle = 'Imported'\nslug = 'existing'\ndate = 2024-02-29\nauthor = ' 合作者 '\ndraft = false\n+++\n\n# keep explicit title body\n");
     assert_eq!(result.front_matter.title, "Imported");
+    assert_eq!(result.front_matter.author.as_deref(), Some("合作者"));
     assert_eq!(result.front_matter.date, "2024-02-29");
     assert_eq!(result.front_matter.slug, "post-new-id");
     assert!(result.front_matter.draft);

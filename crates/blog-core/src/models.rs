@@ -84,6 +84,8 @@ impl Default for SiteConfig {
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct FrontMatter {
     pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
     /// Original publication date in `YYYY-MM-DD` format.
     pub date: String,
     /// Last updated date, if different from `date`.
@@ -112,6 +114,10 @@ pub struct Post {
 }
 
 impl Post {
+    pub fn author<'a>(&'a self, config: &'a SiteConfig) -> &'a str {
+        crate::authors::content_author(self.front_matter.author.as_deref(), &config.author)
+    }
+
     pub fn title(&self) -> &str {
         &self.front_matter.title
     }
@@ -159,6 +165,8 @@ pub struct PostDraft {
 /// description. The `date` is precise to the minute (`YYYY-MM-DD HH:MM`).
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct ShortFrontMatter {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
     /// Publication time, `YYYY-MM-DD HH:MM` (24-hour). Minute precision is
     /// required: several shorts may share a day, and sorting relies on it.
     pub date: String,
@@ -183,6 +191,10 @@ pub struct Short {
 }
 
 impl Short {
+    pub fn author<'a>(&'a self, config: &'a SiteConfig) -> &'a str {
+        crate::authors::content_author(self.front_matter.author.as_deref(), &config.author)
+    }
+
     pub fn slug(&self) -> &str {
         &self.front_matter.slug
     }
