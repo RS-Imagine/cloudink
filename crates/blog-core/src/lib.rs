@@ -84,6 +84,10 @@ pub fn build_site(content_root: impl AsRef<Path>, output_root: impl AsRef<Path>)
         shorts_dir.join("index.html"),
         render::render_shorts(&config, &shorts, &css_hash),
     )?;
+    write_if_changed(
+        shorts_dir.join("catalog.json"),
+        render::shorts_catalog(&config, &shorts),
+    )?;
     let short_pages = shorts.len().div_ceil(render::SHORTS_PER_PAGE).max(1);
     let shorts_page_root = shorts_dir.join("page");
     if shorts_page_root.exists() {

@@ -250,7 +250,7 @@ async fn restore(request: &Request, url: &Url, storage: &R2Bucket) -> JsResult<R
     }
     let mut writes = prepare_files(files)?;
     verify_legacy_images(storage, &images).await?;
-    site_assets::ensure_illustration(storage, &site).await?;
+    site_assets::ensure_site_images(storage, &site).await?;
     site_assets::ensure_icon(storage, &site).await?;
     let source = Array::new();
     source.push(&value_or_null(&site, "about", "".into()));

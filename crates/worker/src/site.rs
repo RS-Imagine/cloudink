@@ -62,7 +62,7 @@ async fn save_settings(request: &Request, storage: &R2Bucket, origin: &str) -> J
     let site = models::validate_site(&property(&data, "site"))?;
     let about = property(&site, "about").as_string().unwrap_or_default();
     image_references::ensure(storage, &about.into(), origin).await?;
-    site_assets::ensure_illustration(storage, &site).await?;
+    site_assets::ensure_site_images(storage, &site).await?;
     site_assets::ensure_icon(storage, &site).await?;
     let old = get(storage, DRAFT_SITE).await?;
     let etag = property(&old, "etag");

@@ -2,6 +2,7 @@
 import { $ } from './dom.js';
 import { confirmAction, feedback } from './workflows.js';
 import { markdownToShortPreview } from './admin-text-utils.js';
+import { authorsOf, authorInput } from './author-input.js';
 function nowMinute() {
   const d = new Date();
   const p = (n) => String(n).padStart(2, '0');
@@ -31,7 +32,7 @@ export function configureShorts({
   $('short-list').after(more);
   more.addEventListener('click', () => action('short-more', '正在加载…', () => load(true)));
   const editorEl = $('short-editor');
-  const authorField = $('short-author');
+  const shortAuthors = authorInput('short-author', () => rememberAuthors(shortAuthors.get()));
   const editorHomeParent = editorEl?.parentNode || null;
   const editorHomeNext = $('short-list');
   let editing = null, // { slug, etag } or null for new
@@ -100,8 +101,8 @@ export function configureShorts({
   function editorValue(draft = null) {
     return JSON.stringify(
       draft
-        ? [draft.front_matter.date, draft.front_matter.author || '', draft.body_markdown]
-        : [$('short-date').value.trim(), authorField.value.trim(), $('short-body').value],
+        ? [draft.front_matter.date, authorsOf(draft.front_matter), draft.body_markdown]
+        : [$('short-date').value.trim(), shortAuthors.get(), $('short-body').value],
     );
   }
   function hasUnsavedChanges() {
@@ -208,10 +209,11 @@ export function configureShorts({
         : '草稿';
 
       meta.append(time);
-      if (item.author) {
+      const names = authorsOf(item);
+      if (names.length) {
         const author = document.createElement('span');
         author.className = 'muted';
-        author.textContent = item.author;
+        author.textContent = names.join('、');
         meta.append(author);
       }
       meta.append(badge);
@@ -350,7 +352,7 @@ export function configureShorts({
     if (revision !== loadRevision) return;
     if (!append) onList?.(data);
     shorts = append ? [...shorts, ...(data.shorts || [])] : data.shorts || [];
-    rememberAuthors([...(data.authors || []), ...shorts.map((item) => item.author)]);
+    rememberAuthors([...(data.authors || []), ...shorts.flatMap(authorsOf)]);
     totalShorts = typeof data.total === 'number' ? data.total : shorts.length;
     hasLoaded = true;
     cursor = data.cursor;
@@ -396,9 +398,10 @@ export function configureShorts({
         : nowMinute();
     // List snippets are truncated. Only fill immediately when a verified full draft is cached.
     $('short-body').value = cacheFresh ? cached.draft.body_markdown || '' : '';
-    authorField.value = cacheFresh ? cached.draft.front_matter.author || '' : '';
+    shortAuthors.load(cacheFresh ? authorsOf(cached.draft.front_matter) : []);
     const waiting = Boolean(item && !cacheFresh);
-    $('short-body').readOnly = $('short-date').readOnly = authorField.readOnly = waiting;
+    $('short-body').readOnly = $('short-date').readOnly = waiting;
+    shortAuthors.setReadOnly(waiting);
     $('short-save').disabled = $('short-publish').disabled = waiting;
     const activeCard = mountEditorForSlug(item?.slug || null);
     editorEl.hidden = false;
@@ -435,11 +438,12 @@ export function configureShorts({
             const changed = !cacheFresh || data.etag !== editing.etag;
             if (changed && (waiting || !hasUnsavedChanges())) {
               $('short-date').value = data.draft.front_matter.date;
-              authorField.value = data.draft.front_matter.author || '';
+              shortAuthors.load(authorsOf(data.draft.front_matter));
               $('short-body').value = body;
               editing.etag = data.etag;
               savedEditorValue = editorValue();
-              $('short-body').readOnly = $('short-date').readOnly = authorField.readOnly = false;
+              $('short-body').readOnly = $('short-date').readOnly = false;
+              shortAuthors.setReadOnly(false);
               $('short-save').disabled = $('short-publish').disabled = false;
               updateWordCount();
             }
@@ -464,7 +468,8 @@ export function configureShorts({
     restoreEditorHome();
     syncEditingHighlight(null);
     editing = null;
-    $('short-body').value = $('short-date').value = authorField.value = '';
+    $('short-body').value = $('short-date').value = '';
+    shortAuthors.load([]);
     savedEditorValue = editorValue();
     if (restoreScroll && ctx) {
       restoreCardPosition(ctx.slug, ctx.cardTop, ctx.scrollY);
@@ -485,7 +490,7 @@ export function configureShorts({
     }
     const slug = editing ? editing.slug : uniqueSlug(slugFor(date));
     return {
-      front_matter: { date, slug, author: authorField.value.trim(), draft: true },
+      front_matter: { date, slug, authors: shortAuthors.get(), draft: true },
       body_markdown: body,
     };
   }

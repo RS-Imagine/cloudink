@@ -12,6 +12,7 @@ use crate::config::Config;
 use crate::drafts::{Kind, deleted};
 use crate::html_rewriter::JsResult;
 use crate::http::error;
+use crate::models;
 use crate::page_rendering::valid_slug;
 use crate::runtime::{
     attribute, digest_text, js_number, json, list, object, own_property, property, read_json, set,
@@ -70,6 +71,7 @@ pub async fn posts(
             ("date", property(&post, "date")),
             ("description", property(&post, "description")),
             ("author", property(&post, "author")),
+            ("authors", models::summary_authors(&post).into()),
         ])?;
         let updated = property(&post, "updated");
         if updated.is_truthy() {
@@ -99,6 +101,7 @@ pub async fn posts(
                 ("title", value_or(property(&meta, "title"), slug.into())),
                 ("date", value_or(property(&meta, "date"), "".into())),
                 ("author", property(&meta, "author")),
+                ("authors", models::summary_authors(&meta).into()),
                 (
                     "description",
                     value_or(property(&meta, "description"), "".into()),
@@ -199,7 +202,7 @@ pub async fn posts(
         200,
         &[
             ("posts", page.into()),
-            ("authors", published_authors(&index).into()),
+            ("authors", known_authors(&index, &drafts).into()),
             ("counts", counts.into()),
             ("matching", matching.into()),
             ("cursor", next_cursor(snapshot, offset, limit, matching)?),
@@ -232,6 +235,7 @@ pub async fn shorts(url: &Url, storage: &R2Bucket) -> JsResult<Response> {
                 ("slug", slug.into()),
                 ("date", property(&short, "date")),
                 ("author", property(&short, "author")),
+                ("authors", models::summary_authors(&short).into()),
                 ("published", true.into()),
                 ("has_draft", false.into()),
                 ("snippet", property(&short, "snippet")),
@@ -267,6 +271,7 @@ pub async fn shorts(url: &Url, storage: &R2Bucket) -> JsResult<Response> {
                 ("slug", slug.into()),
                 ("date", date),
                 ("author", property(&meta, "author")),
+                ("authors", models::summary_authors(&meta).into()),
                 ("published", (!released.is_undefined()).into()),
                 ("has_draft", true.into()),
                 ("etag", property(draft, "etag")),
@@ -297,22 +302,35 @@ pub async fn shorts(url: &Url, storage: &R2Bucket) -> JsResult<Response> {
         200,
         &[
             ("shorts", page.into()),
-            ("authors", published_authors(&index).into()),
+            ("authors", known_authors(&index, &drafts).into()),
             ("total", total.into()),
             ("cursor", next_cursor(snapshot, offset, limit, total)?),
         ],
     )
 }
 
-fn published_authors(index: &JsValue) -> Array {
+fn known_authors(index: &JsValue, drafts: &[JsValue]) -> Array {
     let mut names = BTreeSet::new();
     for kind in ["posts", "shorts"] {
         names.extend(
-            entries(&property(index, kind))
-                .filter_map(|(_, entry)| property(&entry, "author").as_string())
-                .filter(|author| !author.is_empty()),
+            entries(&property(index, kind)).flat_map(|(_, entry)| models::author_names(&entry)),
         );
     }
+    for draft in drafts {
+        names.extend(
+            models::summary_authors(&property(draft, "customMetadata"))
+                .iter()
+                .filter_map(|name| name.as_string()),
+        );
+    }
+    let site = property(index, "site");
+    if let Some(author) = property(&site, "author")
+        .as_string()
+        .filter(|author| !author.trim().is_empty())
+    {
+        names.insert(author.trim().to_owned());
+    }
+    names.extend(entries(&property(&site, "authorAvatars")).map(|(name, _)| name));
     names.into_iter().map(JsValue::from).collect()
 }
 

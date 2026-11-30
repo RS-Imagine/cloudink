@@ -21,6 +21,7 @@ fn draft(slug: &str, unpublished: bool) -> PostDraft {
     PostDraft {
         front_matter: FrontMatter {
             author: None,
+            authors: None,
             title: "中文与数学".into(),
             date: "2026-10-01".into(),
             updated: None,
@@ -388,4 +389,53 @@ fn author_pages_use_published_bylines_and_keep_filtered_pagination() {
     build_site(&input, &output).unwrap();
     assert!(!output.join(&shorts_first).exists());
     fs::remove_dir_all(p).unwrap();
+}
+
+#[test]
+fn shared_bylines_and_the_public_short_catalog_only_describe_published_notes() {
+    let release = serde_json::json!({
+        "schema_version": 1,
+        "id": "coauthors",
+        "created_at": "2026-11-30",
+        "site": {
+            "title": "Blog", "subtitle": "", "description": "", "author": "站点作者",
+            "authorAvatars": {"林舟": "uploads/lin.webp", "许禾": "uploads/xu.png"}
+        },
+        "markdown_posts": {
+            "article": "+++\ntitle = '合写文章'\nslug = 'article'\ndate = '2026-11-30'\nauthors = ['林舟', '许禾']\n+++\n\n共同写作"
+        },
+        "markdown_shorts": {
+            "shared": "+++\nslug = 'shared'\ndate = '2026-11-30 12:00'\nauthors = [' 林舟 ', '许禾', '林舟']\n+++\n\n共同撰写的短记正文",
+            "legacy": "+++\nslug = 'legacy'\ndate = '2026-11-29 12:00'\nauthor = '旧署名'\n+++\n\n旧短记",
+            "draft": "+++\nslug = 'draft'\ndate = '2026-12-01 12:00'\nauthors = ['未发布']\ndraft = true\n+++\n\n私有短记"
+        }
+    });
+    let files = blog_core::bundle::render_release(&release.to_string()).unwrap();
+    let catalog: serde_json::Value = serde_json::from_str(&files["shorts/catalog.json"]).unwrap();
+    let ids = ["林舟", "许禾", "旧署名"]
+        .map(|author| blake3::hash(author.as_bytes()).to_hex()[..32].to_owned());
+    assert_eq!(
+        catalog["notes"],
+        serde_json::json!([
+            ["shared", "2026-11-30 12:00", [&ids[0], &ids[1]]],
+            ["legacy", "2026-11-29 12:00", [&ids[2]]]
+        ])
+    );
+    assert!(!files["shorts/catalog.json"].contains("短记正文"));
+    let shorts = &files["shorts/index.html"];
+    assert!(shorts.contains(&format!(
+        "data-shorts-revision=\"{}\"",
+        catalog["revision"].as_str().unwrap()
+    )));
+    assert!(shorts.contains("data-shorts-filter"));
+    assert!(!shorts.contains(">全部</a>"));
+    assert!(shorts.contains("/images/uploads/lin.webp"));
+    assert!(shorts.contains("/images/uploads/xu.png"));
+    for id in &ids[..2] {
+        let short_path = format!("shorts/author/{id}/index.html");
+        assert_eq!(files[&short_path].matches(r#"id="note:shared""#).count(), 1);
+        let post_path = format!("post/author/{id}/index.html");
+        assert!(files[&post_path].contains("/posts/article/"));
+    }
+    assert!(files["posts/article/index.html"].contains(r#"name="author" content="林舟、许禾""#));
 }

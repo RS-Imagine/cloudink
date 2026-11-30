@@ -691,7 +691,7 @@ async fn finish_restore(url: &Url, storage: &R2Bucket, task: &JsValue) -> JsResu
     let about = backup::value_or_null(&site, "about", "".into());
     image_references::ensure(storage, &about, &url.origin()).await?;
     site_assets::ensure_icon(storage, &site).await?;
-    site_assets::ensure_illustration(storage, &site).await?;
+    site_assets::ensure_site_images(storage, &site).await?;
     let old = get(storage, "draft-site.json").await?;
     let text = JSON::stringify(&site)?;
     let old_etag = nullable(&old, "etag");

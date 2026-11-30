@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use crate::authors::{author_counts, author_list_url, author_pages, list_page_url};
+use crate::authors::{author_counts, author_id, author_list_url, author_pages, list_page_url};
 pub use crate::authors::{POSTS_PER_PAGE, SHORTS_PER_PAGE};
 use crate::models::{Page, Post, Short, SiteConfig};
 use crate::utils::escape_html;
@@ -200,6 +200,13 @@ fn home_illustration(config: &SiteConfig) -> String {
         ));
     }
 
+    if !valid_managed_image(key) {
+        return String::new();
+    }
+    format!("<figure class=\"home-illustration\" aria-hidden=\"true\"><img src=\"/images/{}\" width=\"360\" height=\"420\" alt=\"\" decoding=\"async\"></figure>", escape_html(key))
+}
+
+fn valid_managed_image(key: &str) -> bool {
     let svg = key
         .strip_prefix("uploads/icons/")
         .and_then(|name| name.strip_suffix(".svg"))
@@ -213,18 +220,14 @@ fn home_illustration(config: &SiteConfig) -> String {
         && [".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif"]
             .iter()
             .any(|ext| key.ends_with(ext));
-    if key.len() > 1024
-        || !(svg || raster)
-        || !key
+    key.len() <= 1024
+        && (svg || raster)
+        && key
             .bytes()
             .all(|c| c.is_ascii_alphanumeric() || b"_./-".contains(&c))
-        || key
+        && !key
             .split('/')
             .any(|part| part.is_empty() || part == "." || part == "..")
-    {
-        return String::new();
-    }
-    format!("<figure class=\"home-illustration\" aria-hidden=\"true\"><img src=\"/images/{}\" width=\"360\" height=\"420\" alt=\"\" decoding=\"async\"></figure>", escape_html(key))
 }
 
 /// The first managed Markdown image is a quiet, optional index thumbnail.
@@ -359,7 +362,16 @@ fn author_avatar(config: &SiteConfig, size: u32) -> String {
 }
 
 fn byline_avatar(config: &SiteConfig, author: &str, size: u32) -> String {
-    if author == config.author.trim() {
+    if let Some(key) = config
+        .author_avatars
+        .get(author)
+        .filter(|key| valid_managed_image(key))
+    {
+        format!(
+            r#"<img src="/images/{}" width="{size}" height="{size}" alt="" decoding="async">"#,
+            escape_html(key)
+        )
+    } else if author == config.author.trim() {
         author_avatar(config, size)
     } else {
         escape_html(&author.chars().next().unwrap_or(' ').to_string())
@@ -375,7 +387,7 @@ fn author_context(config: &SiteConfig, show_about_link: bool) -> String {
     } else {
         String::new()
     };
-    let avatar = author_avatar(config, 42);
+    let avatar = byline_avatar(config, config.author.trim(), 42);
     format!(
         r#"<section class="panel author-card"><div class="author-head"><span class="author-avatar" aria-hidden="true">{initial}</span><div><h2>你好，我是{author}。</h2><p class="author-sub">{subtitle}</p></div></div><p class="author-intro">{description}</p>{about}</section>"#,
         initial = avatar,
@@ -392,16 +404,15 @@ fn short_anchor_id(short: &Short) -> String {
 fn home_context(config: &SiteConfig, shorts: &[Short]) -> String {
     let visible = shorts.iter().filter(|short| !short.draft());
     let counts = author_counts(
-        visible.clone().map(|short| short.author(config)),
+        visible.clone().flat_map(|short| short.authors(config)),
         &config.author,
     );
     let entries = visible.take(2).map(|short| {
         let text = short.body_plain_text.trim();
         let excerpt: String = text.chars().take(100).collect();
-        let author = short.author(config);
         format!(r#"<article class="blog-note"><div class="short-meta"><time datetime="{date}">{date}</time>{tag}</div><p><a href="/shorts/#{anchor}">{text}{more}</a></p></article>"#,
             date = escape_html(short.date()), anchor = short_anchor_id(short), text = escape_html(&excerpt), more = if text.chars().count() > 100 { "…" } else { "" },
-            tag = author_tag("shorts", author, counts.contains_key(author), ""))
+            tag = author_tags("shorts", short.authors(config), &counts))
     }).collect::<String>();
     format!(
         r#"{}<section class="panel blog-notes"><div class="blog-section-heading"><h2>短记</h2><a class="blog-text-link plain-button" href="/shorts/" aria-label="查看全部短记">全部短记 →</a></div>{}</section><a class="panel archive-shortcut" href="/archive/">{}<span>按月份浏览归档</span><span aria-hidden="true">→</span></a>"#,
@@ -448,7 +459,7 @@ pub fn render_index_with_shorts(
 ) -> String {
     let mut visible: Vec<_> = posts.iter().filter(|p| !p.draft()).collect();
     let counts = author_counts(
-        visible.iter().map(|post| post.author(config)),
+        visible.iter().flat_map(|post| post.authors(config)),
         &config.author,
     );
     visible.sort_by(|a, b| b.date().cmp(a.date()));
@@ -472,10 +483,9 @@ pub fn render_index_with_shorts(
                 slug = escape_html(post.slug())
             )
         };
-        let author = post.author(config);
         let meta = format!(
             r#"<div class="story-meta">{tag}<time datetime="{date}">{date}</time><span>全文 {words} 字</span>{updated}</div>"#,
-            tag = author_tag("post", author, counts.contains_key(author), ""),
+            tag = author_tags("post", post.authors(config), &counts),
             date = escape_html(post.date()),
             words = format_word_count(word_count(post)),
             updated = post
@@ -584,6 +594,43 @@ fn author_tag(section: &str, author: &str, linked: bool, extra_class: &str) -> S
     }
 }
 
+fn author_tags(section: &str, authors: Vec<&str>, counts: &BTreeMap<&str, usize>) -> String {
+    authors
+        .into_iter()
+        .map(|author| author_tag(section, author, counts.contains_key(author), ""))
+        .collect()
+}
+
+fn shorts_sources(counts: &BTreeMap<&str, usize>, selected: Option<&str>) -> String {
+    if counts.is_empty() {
+        return String::new();
+    }
+    let close = icon("close");
+    let links = counts
+        .keys()
+        .map(|&author| {
+            let id = author_id(author);
+            let current = if selected == Some(author) {
+                r#" aria-current="page""#
+            } else {
+                ""
+            };
+            let href = if selected == Some(author) {
+                "/shorts/".to_owned()
+            } else {
+                author_list_url("shorts", author)
+            };
+            format!(
+                r#"<a class="author-tag" href="{href}" data-shorts-source="{id}"{current}>{}{close}</a>"#,
+                escape_html(author)
+            )
+        })
+        .collect::<String>();
+    format!(
+        r#"<nav data-shorts-filter class="author-filters" aria-label="来自于"><span>来自于</span>{links}</nav><p class="shorts-filter-status reader-sr-only" role="status"></p>"#
+    )
+}
+
 /// The first article batch; subsequent batches also work as ordinary HTML pages.
 pub fn render_posts(config: &SiteConfig, posts: &[Post], css_hash: &str) -> String {
     render_posts_page(config, posts, css_hash, 1)
@@ -607,13 +654,13 @@ pub(crate) fn render_posts_by_author(
 ) -> String {
     let mut visible: Vec<_> = posts.iter().filter(|post| !post.draft()).collect();
     let counts = author_counts(
-        visible.iter().map(|post| post.author(config)),
+        visible.iter().flat_map(|post| post.authors(config)),
         &config.author,
     );
     let list_root =
         selected.map_or_else(|| "/post/".to_owned(), |name| author_list_url("post", name));
     if let Some(author) = selected {
-        visible.retain(|post| post.author(config) == author);
+        visible.retain(|post| post.authors(config).contains(&author));
     }
     visible.sort_by(|a, b| b.date().cmp(a.date()).then_with(|| b.slug().cmp(a.slug())));
     let revision = crate::content_hash(
@@ -626,7 +673,7 @@ pub(crate) fn render_posts_by_author(
                         p.title(),
                         p.date(),
                         word_count(p),
-                        p.author(config),
+                        p.authors(config),
                     )
                 })
                 .collect::<Vec<_>>(),
@@ -640,14 +687,13 @@ pub(crate) fn render_posts_by_author(
     let end = start.saturating_add(POSTS_PER_PAGE).min(visible.len());
     let mut items = String::new();
     for post in &visible[start..end] {
-        let author = post.author(config);
         items.push_str(&format!(
             r#"<li><article class="post-card blog-post"><div class="post-copy"><h2><a href="/posts/{slug}/">{title}</a></h2><div class="story-meta"><time datetime="{date}">{date}</time><span>全文 {words} 字</span>{tag}</div></div></article></li>"#,
             slug = escape_html(post.slug()),
             title = display_title(post.title()),
             date = escape_html(post.date()),
             words = format_word_count(word_count(post)),
-            tag = author_tag("post", author, counts.contains_key(author), ""),
+            tag = author_tags("post", post.authors(config), &counts),
         ));
     }
     let contents = if visible.is_empty() {
@@ -816,7 +862,8 @@ fn short_byline(config: &SiteConfig, author: &str, linked: bool) -> String {
     );
     if linked {
         let href = author_list_url("shorts", author);
-        format!(r#"<a class="short-byline" href="{href}">{byline}</a>"#)
+        let id = author_id(author);
+        format!(r#"<a class="short-byline" href="{href}" data-shorts-source="{id}">{byline}</a>"#)
     } else {
         format!(r#"<span class="short-byline">{byline}</span>"#)
     }
@@ -825,8 +872,7 @@ fn short_byline(config: &SiteConfig, author: &str, linked: bool) -> String {
 fn short_card(
     config: &SiteConfig,
     short: &Short,
-    author: &str,
-    linked: bool,
+    counts: &BTreeMap<&str, usize>,
     peek: bool,
 ) -> String {
     let class = if peek { " shorts-peek" } else { "" };
@@ -836,13 +882,52 @@ fn short_card(
         ""
     };
     let inert = if peek { " inert" } else { "" };
+    let byline = short
+        .authors(config)
+        .into_iter()
+        .map(|author| short_byline(config, author, counts.contains_key(author)))
+        .collect::<String>();
     format!(
-        r#"<article class="short-card{class}" id="{anchor}" tabindex="-1"{attributes}><header class="short-meta"{inert}>{byline}<time class="short-time" datetime="{date}">{date}</time></header><div class="short-body"{inert}>{body}</div></article>"#,
+        r#"<article class="short-card{class}" id="{anchor}" tabindex="-1"{attributes}><header class="short-meta"{inert}><div class="short-bylines">{byline}</div><time class="short-time" datetime="{date}">{date}</time></header><div class="short-body"{inert}>{body}</div></article>"#,
         anchor = short_anchor_id(short),
         date = escape_html(short.date()),
-        byline = short_byline(config, author, linked),
         body = short.body_html,
     )
+}
+
+fn sorted_shorts(shorts: &[Short]) -> Vec<&Short> {
+    let mut visible: Vec<_> = shorts.iter().filter(|short| !short.draft()).collect();
+    visible.sort_by(|a, b| b.date().cmp(a.date()).then_with(|| b.slug().cmp(a.slug())));
+    visible
+}
+
+fn shorts_revision(config: &SiteConfig, visible: &[&Short]) -> String {
+    crate::content_hash(
+        &serde_json::to_string(
+            &visible
+                .iter()
+                .map(|short| (short.slug(), short.date(), short.authors(config)))
+                .collect::<Vec<_>>(),
+        )
+        .expect("short metadata is serializable"),
+    )
+}
+
+pub(crate) fn shorts_catalog(config: &SiteConfig, shorts: &[Short]) -> String {
+    let visible = sorted_shorts(shorts);
+    let notes: Vec<_> = visible
+        .iter()
+        .map(|short| {
+            let authors: Vec<_> = short.authors(config).into_iter().map(author_id).collect();
+            (short.slug(), short.date(), authors)
+        })
+        .collect();
+    serde_json::json!({
+        "revision": shorts_revision(config, &visible),
+        "batch": SHORTS_PER_PAGE,
+        "notes": notes,
+    })
+    .to_string()
 }
 
 pub(crate) fn render_shorts_by_author(
@@ -852,9 +937,9 @@ pub(crate) fn render_shorts_by_author(
     page_number: usize,
     selected: Option<&str>,
 ) -> String {
-    let mut visible: Vec<&Short> = shorts.iter().filter(|short| !short.draft()).collect();
+    let mut visible = sorted_shorts(shorts);
     let counts = author_counts(
-        visible.iter().map(|short| short.author(config)),
+        visible.iter().flat_map(|short| short.authors(config)),
         &config.author,
     );
     let list_root = selected.map_or_else(
@@ -862,18 +947,9 @@ pub(crate) fn render_shorts_by_author(
         |name| author_list_url("shorts", name),
     );
     if let Some(author) = selected {
-        visible.retain(|short| short.author(config) == author);
+        visible.retain(|short| short.authors(config).contains(&author));
     }
-    visible.sort_by(|a, b| b.date().cmp(a.date()).then_with(|| b.slug().cmp(a.slug())));
-    let revision = crate::content_hash(
-        &serde_json::to_string(
-            &visible
-                .iter()
-                .map(|short| (short.slug(), short.date(), short.author(config)))
-                .collect::<Vec<_>>(),
-        )
-        .expect("short metadata is serializable"),
-    );
+    let revision = shorts_revision(config, &visible);
     let page_number = page_number.max(1);
     let total = visible.len();
     let start = (page_number - 1).saturating_mul(SHORTS_PER_PAGE).min(total);
@@ -884,12 +960,10 @@ pub(crate) fn render_shorts_by_author(
         .iter()
         .enumerate()
     {
-        let author = short.author(config);
         items.push_str(&short_card(
             config,
             short,
-            author,
-            counts.contains_key(author),
+            &counts,
             start + offset == full_end,
         ));
     }
@@ -947,10 +1021,10 @@ pub(crate) fn render_shorts_by_author(
         String::new()
     };
     let body = format!(
-        r#"<div class="shorts-layout" data-list-root="{list_root}" data-shorts-revision="{revision}" data-shorts-start="{first}" data-shorts-end="{full_end}" data-shorts-total="{total}" data-shorts-batch="{batch}"><header class="blog-section-heading shorts-heading"><h1 id="shorts-title">短记</h1>{count_markup}</header>{filters}{contents}</div>"#,
+        r#"<div class="shorts-layout" data-list-root="{list_root}" data-shorts-revision="{revision}" data-shorts-start="{first}" data-shorts-end="{full_end}" data-shorts-total="{total}" data-shorts-batch="{batch}"><header class="blog-section-heading shorts-heading"><h1 id="shorts-title">短记</h1>{count_markup}</header>{filters}<div class="shorts-results">{contents}</div></div>"#,
         first = if total > 0 { start + 1 } else { 0 },
         batch = SHORTS_PER_PAGE,
-        filters = author_filters("shorts", "来自于", &counts, selected),
+        filters = shorts_sources(&counts, selected),
     );
     let context = format!(
         "{}{}",
@@ -983,14 +1057,14 @@ pub(crate) fn render_author_lists(
         posts
             .iter()
             .filter(|post| !post.draft())
-            .map(|post| post.author(config)),
+            .flat_map(|post| post.authors(config)),
         &config.author,
     );
     let short_authors = author_counts(
         shorts
             .iter()
             .filter(|short| !short.draft())
-            .map(|short| short.author(config)),
+            .flat_map(|short| short.authors(config)),
         &config.author,
     );
     let mut files = BTreeMap::new();
@@ -1011,9 +1085,13 @@ pub(crate) fn render_author_lists(
 
 /// Renders a single article with its reading table of contents and metadata rail.
 pub fn render_post(config: &SiteConfig, post: &Post, css_hash: &str) -> String {
-    let author = post.author(config);
-    let site_byline = author == config.author.trim();
-    let avatar = byline_avatar(config, author, 26);
+    let authors = post.authors(config);
+    let author = authors.join("、");
+    let byline = authors.into_iter().map(|name| {
+        let avatar = byline_avatar(config, name, 26);
+        let tag = author_tag("post", name, name != config.author.trim(), " article-author-name");
+        format!(r#"<span class="article-byline"><span class="author-avatar" aria-hidden="true">{avatar}</span>{tag}</span>"#)
+    }).collect::<String>();
     let words = format_word_count(word_count(post));
     let updated = post
         .updated()
@@ -1026,11 +1104,10 @@ pub fn render_post(config: &SiteConfig, post: &Post, css_hash: &str) -> String {
         })
         .unwrap_or_default();
     let body = format!(
-        r#"<section class="article-shell reader-article"><article class="panel article-reading"><div class="article-inner"><div class="article-back-row"><a class="plain-button article-back" href="/post/">{back}返回列表</a></div><header class="article-heading article-headline"><h1 id="article-title">{title}</h1><p class="article-description article-deck">{description}</p><div class="article-author article-metadata"><span class="author-avatar" aria-hidden="true">{avatar}</span>{byline}<div class="article-details"><time datetime="{date}">{date}</time><span>全文 {words} 字</span>{updated}</div></div><div class="mobile-reader-tools"><button type="button" class="copy-article-link plain-button">{copy}复制链接</button></div></header><div class="article-body article-body-text">{body}</div><footer class="article-end share-container"><a class="plain-button" href="/post/">{back}返回文章列表</a><button id="share-btn" class="plain-button share-button">{share}分享文章</button><span id="share-status" role="status"></span></footer></div></article></section>"#,
+        r#"<section class="article-shell reader-article"><article class="panel article-reading"><div class="article-inner"><div class="article-back-row"><a class="plain-button article-back" href="/post/">{back}返回列表</a></div><header class="article-heading article-headline"><h1 id="article-title">{title}</h1><p class="article-description article-deck">{description}</p><div class="article-author article-metadata">{byline}<div class="article-details"><time datetime="{date}">{date}</time><span>全文 {words} 字</span>{updated}</div></div><div class="mobile-reader-tools"><button type="button" class="copy-article-link plain-button">{copy}复制链接</button></div></header><div class="article-body article-body-text">{body}</div><footer class="article-end share-container"><a class="plain-button" href="/post/">{back}返回文章列表</a><button id="share-btn" class="plain-button share-button">{share}分享文章</button><span id="share-status" role="status"></span></footer></div></article></section>"#,
         back = icon("arrow-left"),
         title = display_title(post.title()),
         description = escape_html(post.description()),
-        byline = author_tag("post", author, !site_byline, " article-author-name"),
         date = escape_html(post.date()),
         copy = icon("copy"),
         share = icon("share"),
@@ -1038,7 +1115,7 @@ pub fn render_post(config: &SiteConfig, post: &Post, css_hash: &str) -> String {
     );
     let context = format!(
         r#"<section class="panel article-toc-panel"><h2>文章目录</h2><div class="reader-toc-slot"></div><div class="reading-progress-widget"><div><span>阅读进度</span><strong id="reading-percent">0%</strong></div><div class="reading-progress-track"><div id="reading-progress" class="reading-progress" aria-hidden="true"></div></div></div></section><section class="panel article-info-panel"><h2>关于这篇文章</h2><dl><div><dt>作者</dt><dd>{author}</dd></div><div><dt>发布日期</dt><dd>{date}</dd></div><div><dt>字数</dt><dd>{words} 字</dd></div></dl><button class="plain-button copy-article-link" type="button">{copy}复制文章链接</button></section>"#,
-        author = escape_html(author),
+        author = escape_html(&author),
         date = escape_html(post.date()),
         copy = icon("copy")
     );
@@ -1053,7 +1130,7 @@ pub fn render_post(config: &SiteConfig, post: &Post, css_hash: &str) -> String {
         post.title(),
         post.description(),
         &config.title,
-        author,
+        &author,
         &body,
         &extra_head,
         css_hash,

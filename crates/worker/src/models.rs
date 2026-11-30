@@ -167,15 +167,35 @@ pub fn validate_draft(input: &JsValue, kind: Kind) -> JsResult<JsValue> {
     if aliases.length() != 0 {
         set(&normalized, "aliases", aliases)?;
     }
-    let author = property(&front, "author");
-    if !author.is_null() && !author.is_undefined() {
-        let author = author
-            .as_string()
-            .ok_or_else(|| error(400, "作者格式不正确。"))?;
-        if let Some(author) =
-            crate::authors::normalize_author(&author).map_err(|message| error(400, message))?
-        {
-            set(&normalized, "author", author)?;
+    let authors = property(&front, "authors");
+    if !authors.is_undefined() {
+        let authors = authors
+            .dyn_into::<Array>()
+            .map_err(|_| error(400, "作者名单格式不正确。"))?;
+        let names = authors
+            .iter()
+            .map(|name| {
+                name.as_string()
+                    .ok_or_else(|| error(400, "作者姓名应为文本。"))
+            })
+            .collect::<JsResult<Vec<_>>>()?;
+        let names = crate::authors::normalize_authors(names.iter().map(String::as_str))
+            .map_err(|message| error(400, message))?;
+        if !names.is_empty() {
+            let names: Array = names.into_iter().map(JsValue::from).collect();
+            set(&normalized, "authors", names)?;
+        }
+    } else {
+        let author = property(&front, "author");
+        if !author.is_null() && !author.is_undefined() {
+            let author = author
+                .as_string()
+                .ok_or_else(|| error(400, "作者格式不正确。"))?;
+            if let Some(author) =
+                crate::authors::normalize_author(&author).map_err(|message| error(400, message))?
+            {
+                set(&normalized, "author", author)?;
+            }
         }
     }
     if kind == Kind::Post {
@@ -220,6 +240,28 @@ pub fn validate_draft(input: &JsValue, kind: Kind) -> JsResult<JsValue> {
         ("body_markdown", body.into()),
     ])?
     .into())
+}
+
+pub fn author_names(front: &JsValue) -> Vec<String> {
+    let names = property(front, "authors");
+    if let Some(names) = names.dyn_ref::<Array>() {
+        names.iter().filter_map(|value| value.as_string()).collect()
+    } else {
+        property(front, "author")
+            .as_string()
+            .filter(|name| !name.is_empty())
+            .into_iter()
+            .collect()
+    }
+}
+
+pub fn summary_authors(meta: &JsValue) -> Array {
+    if let Some(names) = property(meta, "authors").as_string() {
+        if let Ok(names) = JSON::parse(&names).and_then(|value| value.dyn_into::<Array>()) {
+            return names;
+        }
+    }
+    author_names(meta).into_iter().map(JsValue::from).collect()
 }
 
 pub fn parse_source(source: &JsString, kind: Kind) -> JsResult<JsValue> {
@@ -419,6 +461,30 @@ pub fn validate_site(input: &JsValue) -> JsResult<JsValue> {
         set(&site, "bigTitle", text(title, "首页大标题", 300, true)?)?;
     }
     Object::assign(&site, &appearance);
+    let avatars = property(input, "authorAvatars");
+    if !avatars.is_undefined() {
+        if !avatars.is_object() || Array::is_array(&avatars) || avatars.is_null() {
+            return Err(error(400, "作者头像格式不正确。"));
+        }
+        let site_author = property(&site, "author").as_string().unwrap_or_default();
+        let normalized = Object::new();
+        for (name, key) in entries(&avatars) {
+            let name = if name.trim() == site_author.trim() {
+                site_author.trim()
+            } else {
+                crate::authors::normalize_author(&name)
+                    .map_err(|message| error(400, message))?
+                    .ok_or_else(|| error(400, "请选择头像对应的作者。"))?
+            };
+            if !key.as_string().is_some_and(|key| valid_author_avatar(&key)) {
+                return Err(error(400, "作者头像需要使用图片库中的图片。"));
+            }
+            set_own(&normalized, name, key)?;
+        }
+        if Object::keys(&normalized).length() > 0 {
+            set(&site, "authorAvatars", normalized)?;
+        }
+    }
     let about = property(input, "about");
     if !about.is_undefined() {
         set(&site, "about", text(about, "关于页面", 100_000, false)?)?;
@@ -428,4 +494,8 @@ pub fn validate_site(input: &JsValue) -> JsResult<JsValue> {
 
 pub fn valid_home_illustration(key: &str) -> bool {
     matches!(key, "" | "default") || (valid_image_key(key) && !key.ends_with(".ico"))
+}
+
+pub fn valid_author_avatar(key: &str) -> bool {
+    valid_image_key(key) && !key.ends_with(".ico")
 }

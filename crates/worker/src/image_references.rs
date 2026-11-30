@@ -149,15 +149,15 @@ pub async fn ensure(storage: &R2Bucket, sources: &JsValue, origin: &str) -> JsRe
     } else {
         sources.clone().unchecked_into()
     };
-    let mut needed = HashSet::new();
-    let mut ordered = Vec::new();
+    let mut keys = Vec::new();
     for source in sources.iter() {
-        for key in local_keys(source.unchecked_ref(), origin).await? {
-            if needed.insert(key.clone()) {
-                ordered.push(key);
-            }
-        }
+        keys.extend(local_keys(source.unchecked_ref(), origin).await?);
     }
+    ensure_keys(storage, keys).await
+}
+
+pub async fn ensure_keys(storage: &R2Bucket, keys: Vec<String>) -> JsResult<()> {
+    let mut needed: HashSet<_> = keys.into_iter().collect();
     if needed.is_empty() {
         return Ok(());
     }
@@ -169,7 +169,7 @@ pub async fn ensure(storage: &R2Bucket, sources: &JsValue, origin: &str) -> JsRe
     };
     if needed.len() <= 12 {
         let requests = Array::new();
-        for key in ordered {
+        for key in needed {
             requests.push(&storage.head(key)?.into());
         }
         let found: Array = JsFuture::from(Promise::all(&requests))

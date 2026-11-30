@@ -1,4 +1,30 @@
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+fn content_authors<'a>(
+    authors: Option<&'a [String]>,
+    author: Option<&'a str>,
+    site_author: &'a str,
+) -> Vec<&'a str> {
+    let mut names = Vec::new();
+    let mut add = |value: &'a str| {
+        let name = value.trim();
+        if !name.is_empty() && !names.contains(&name) {
+            names.push(name);
+        }
+    };
+    if let Some(authors) = authors {
+        for name in authors {
+            add(name);
+        }
+    } else if let Some(author) = author {
+        add(author);
+    }
+    if names.is_empty() {
+        names.push(site_author.trim());
+    }
+    names
+}
 
 // ---------------------------------------------------------------------------
 // Site configuration
@@ -13,6 +39,12 @@ pub struct SiteConfig {
     pub big_title: Option<String>,
     pub subtitle: String,
     pub author: String,
+    #[serde(
+        rename = "authorAvatars",
+        default,
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub author_avatars: BTreeMap<String, String>,
     pub description: String,
     #[serde(default)]
     pub footer: Option<String>,
@@ -63,6 +95,7 @@ impl Default for SiteConfig {
             big_title: None,
             subtitle: "Rust, Markdown, and Cloudflare Workers".to_string(),
             author: "Your Name".to_string(),
+            author_avatars: BTreeMap::new(),
             description: "A personal blog built from Markdown content.".to_string(),
             footer: None,
             clarity_id: None,
@@ -86,6 +119,8 @@ pub struct FrontMatter {
     pub title: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub author: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub authors: Option<Vec<String>>,
     /// Original publication date in `YYYY-MM-DD` format.
     pub date: String,
     /// Last updated date, if different from `date`.
@@ -114,8 +149,12 @@ pub struct Post {
 }
 
 impl Post {
-    pub fn author<'a>(&'a self, config: &'a SiteConfig) -> &'a str {
-        crate::authors::content_author(self.front_matter.author.as_deref(), &config.author)
+    pub fn authors<'a>(&'a self, config: &'a SiteConfig) -> Vec<&'a str> {
+        content_authors(
+            self.front_matter.authors.as_deref(),
+            self.front_matter.author.as_deref(),
+            &config.author,
+        )
     }
 
     pub fn title(&self) -> &str {
@@ -167,6 +206,8 @@ pub struct PostDraft {
 pub struct ShortFrontMatter {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub author: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub authors: Option<Vec<String>>,
     /// Publication time, `YYYY-MM-DD HH:MM` (24-hour). Minute precision is
     /// required: several shorts may share a day, and sorting relies on it.
     pub date: String,
@@ -191,8 +232,12 @@ pub struct Short {
 }
 
 impl Short {
-    pub fn author<'a>(&'a self, config: &'a SiteConfig) -> &'a str {
-        crate::authors::content_author(self.front_matter.author.as_deref(), &config.author)
+    pub fn authors<'a>(&'a self, config: &'a SiteConfig) -> Vec<&'a str> {
+        content_authors(
+            self.front_matter.authors.as_deref(),
+            self.front_matter.author.as_deref(),
+            &config.author,
+        )
     }
 
     pub fn slug(&self) -> &str {

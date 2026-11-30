@@ -12,11 +12,30 @@ pub fn normalize_author(value: &str) -> Result<Option<&str>, &'static str> {
     Ok((!value.is_empty()).then_some(value))
 }
 
-pub fn content_author<'a>(author: Option<&'a str>, site_author: &'a str) -> &'a str {
-    author
-        .map(str::trim)
-        .filter(|author| !author.is_empty())
-        .unwrap_or_else(|| site_author.trim())
+pub fn normalize_authors<'a>(
+    values: impl IntoIterator<Item = &'a str>,
+) -> Result<Vec<&'a str>, &'static str> {
+    let mut names = Vec::new();
+    let mut bytes = 1;
+    for value in values {
+        let Some(name) = normalize_author(value)? else {
+            continue;
+        };
+        if !names.contains(&name) {
+            // Leave room for the other fields in the R2 draft summary's custom metadata.
+            bytes += name.len()
+                + name
+                    .bytes()
+                    .filter(|byte| matches!(byte, b'\\' | b'"'))
+                    .count()
+                + 3;
+            if bytes > 600 {
+                return Err("署名名单过长，请缩短姓名或减少署名。");
+            }
+            names.push(name);
+        }
+    }
+    Ok(names)
 }
 
 pub fn author_counts<'a>(
@@ -36,9 +55,12 @@ pub fn author_counts<'a>(
     counts
 }
 
+pub fn author_id(author: &str) -> String {
+    blake3::hash(author.as_bytes()).to_hex()[..AUTHOR_ID_LENGTH].to_owned()
+}
+
 pub fn author_list_url(section: &str, author: &str) -> String {
-    let id = blake3::hash(author.as_bytes()).to_hex();
-    format!("/{section}/author/{}/", &id[..AUTHOR_ID_LENGTH])
+    format!("/{section}/author/{}/", author_id(author))
 }
 
 pub fn list_page_url(list: &str, page: usize) -> String {
