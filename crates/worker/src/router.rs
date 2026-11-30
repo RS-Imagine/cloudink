@@ -382,7 +382,7 @@ impl PublicRouter<'_> {
             let headers = Headers::new()?;
             headers.set("Content-Type", crate::page_rendering::public_type(key))?;
             headers.set("ETag", &etag)?;
-            if head && not_modified(self.request, Some(&etag))? {
+            if head && key != "404.html" && not_modified(self.request, Some(&etag))? {
                 return Ok(Some(protect(
                     &stream_response(None, 304, &headers)?,
                     analytics,

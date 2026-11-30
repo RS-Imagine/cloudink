@@ -127,10 +127,15 @@ pub async fn require_session(
     }
     let key = session_key(&token).await?;
     let (session, account) = try_join!(read_json(storage, &key), read_json(storage, ACCOUNT))?;
+    let expires = js_number(&property(&session, "expires"));
+    let version = property(&account, "version");
     if !session.is_truthy()
         || !account.is_truthy()
-        || js_number(&property(&session, "expires")) < Date::now()
-        || property(&session, "version") != property(&account, "version")
+        || !expires.is_finite()
+        || expires <= Date::now()
+        || !version.is_string()
+        || !version.is_truthy()
+        || property(&session, "version") != version
     {
         return Err(error(401, "登录已过期，请重新登录。"));
     }
@@ -200,7 +205,7 @@ async fn login(storage: &R2Bucket, input: &JsValue, account: &JsValue) -> JsResu
         .trim()
         .to_lower_case();
     let password = string_or_empty(property(input, "password"));
-    if password.length() > 128 {
+    if password.length() == 0 || password.length() > 128 {
         return Err(error(401, "邮箱或密码不正确。"));
     }
     let salt = property(account, "salt");
@@ -230,6 +235,7 @@ async fn update_account(request: &Request, storage: &R2Bucket) -> JsResult<Respo
     let account = parse_object(&stored).await?;
     let current = property(&input, "current_password");
     if !current.is_string()
+        || !current.is_truthy()
         || current.unchecked_ref::<JsString>().length() > 128
         || !same_secret(
             &password_hash(current.unchecked_ref(), &stored_string(&account, "salt")?)

@@ -101,7 +101,7 @@ pub fn client_response(response: &Response, request: &Request, hit: bool) -> JsR
             "CloudInk; fwd=uri-miss"
         },
     )?;
-    if not_modified(request, headers.get("ETag")?.as_deref())? {
+    if response.ok() && not_modified(request, headers.get("ETag")?.as_deref())? {
         return stream_response(None, 304, &headers);
     }
     let body = (request.method() != "HEAD")

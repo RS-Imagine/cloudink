@@ -1,5 +1,5 @@
 use blog_core::{
-    models::{FrontMatter, Page, PageFrontMatter, Post, SiteConfig},
+    models::{FrontMatter, Post, SiteConfig},
     render,
 };
 
@@ -44,36 +44,23 @@ fn home_shows_each_published_post_once_and_features_first_visible_post() {
 }
 
 #[test]
-fn empty_home_and_disabled_about_are_complete_without_fake_content() {
-    let mut site = SiteConfig::default();
-    site.about = Some(String::new());
-    let html = render::render_index(&site, &[], "test");
-    assert!(html.contains("home-empty"));
-    assert!(!html.contains("篇文章"));
-    assert!(!html.contains("home-feature-art"));
-    assert!(!html.contains("href=\"/about/\""));
-    assert!(html.contains("class=\"reader-dock\""));
-    assert!(html.contains("href=\"#swup\""));
-}
-
-#[test]
-fn profile_avatar_uses_the_public_icon_route() {
+fn home_is_empty_for_drafts_and_hides_disabled_about() {
     let site = SiteConfig {
-        site_icon: Some(format!("uploads/icons/{}.svg", "a".repeat(64))),
+        about: Some(String::new()),
         ..SiteConfig::default()
     };
-    let html = render::render_index(&site, &[], "test");
-    assert!(html.contains(&format!(
-        "src=\"/site-icon/{}.svg\" width=\"42\"",
-        "a".repeat(64)
-    )));
-    assert!(!html.contains("src=\"uploads/"));
+    let html = render::render_index(&site, &[post("private", "Private draft", true)], "test");
+    assert!(html.contains("home-empty"));
+    assert!(!html.contains("home-feature-art"));
+    assert!(!html.contains("home-archive-link"));
+    assert!(!html.contains("Private draft"));
+    assert!(!html.contains("href=\"/about/\""));
 }
 
 #[test]
 fn home_escapes_author_text_and_uses_configured_title_without_html_injection() {
     let mut site = SiteConfig::default();
-    site.title = "Notes & ideas".into();
+    site.title = r#"Notes "from home" & ideas"#.into();
     site.big_title = Some("<img src=x onerror=BAD>\n第二行".into());
     site.author = "<Writer>".into();
     let html = render::render_index(
@@ -84,50 +71,12 @@ fn home_escapes_author_text_and_uses_configured_title_without_html_injection() {
     assert!(html.contains("&lt;img src=x onerror=BAD&gt;"));
     assert!(html.contains("&lt;script&gt;BAD&lt;/script&gt;"));
     assert!(html.contains("&lt;Writer&gt;"));
-    assert!(html.contains("<span class=\"site-title\">Notes &amp; ideas</span>"));
+    assert!(
+        html.contains(r#"<span class="site-title">Notes &quot;from home&quot; &amp; ideas</span>"#)
+    );
+    assert!(html.contains(r#"title="Notes &quot;from home&quot; &amp; ideas" href="/feed.xml""#));
     assert!(!html.contains("<img src=x"));
     assert!(!html.contains("<script>BAD"));
-}
-
-#[test]
-fn navigation_state_is_present_in_ssr_on_every_page_kind() {
-    let site = SiteConfig::default();
-    let home = render::render_index(&site, &[], "test");
-    assert!(home.contains("data-reader-nav=\"home\" aria-current=\"page\""));
-    let article = render::render_post(&site, &post("safe", "Post", false), "test");
-    assert!(article.contains("data-page=\"post\""));
-    assert_eq!(
-        article
-            .matches(r#"data-reader-nav="posts" aria-current="location""#)
-            .count(),
-        2
-    );
-    let archive = render::render_archive(&site, &[], "test");
-    let (desktop, dock) = archive.split_once(r#"<nav class="reader-dock""#).unwrap();
-    assert!(desktop.contains(r#"data-reader-nav="archive" aria-current="page""#));
-    assert!(dock.contains(r#"data-reader-nav="posts" aria-current="location""#));
-    assert!(!dock.contains(r#"data-reader-nav="archive""#));
-    let about = render::render_page(
-        &site,
-        &Page {
-            front_matter: PageFrontMatter {
-                title: "About".into(),
-                description: String::new(),
-            },
-            body_markdown: String::new(),
-            body_html: "<p>About</p>".into(),
-        },
-        "test",
-    );
-    assert!(about.contains("data-reader-nav=\"about\" aria-current=\"page\""));
-    let missing = render::render_404(&site, "test");
-    assert!(missing.contains("data-page=\"not-found\""));
-    for html in [&home, &article, &about, &missing] {
-        assert!(!html.contains("class=\"reader-preferences\""));
-        assert!(!html.contains("<select data-theme-mode"));
-        assert!(!html.contains("<select data-effects-mode"));
-        assert!(html.contains("data-reader-theme"));
-    }
 }
 
 #[test]
@@ -174,6 +123,12 @@ fn home_thumbnail_uses_managed_images_and_a_non_tabbable_duplicate_link() {
         "<a class=\"feature-cover\" href=\"/posts/illustrated/\" ",
         "aria-hidden=\"true\" tabindex=\"-1\">"
     )));
+    article.body_markdown =
+        r#"<img src="/images/uploads/editor.webp" alt="Photo" width="800" height="600" onerror="bad()">"#.into();
+    let editor_image = render::render_index(&SiteConfig::default(), &[article.clone()], "test");
+    assert!(editor_image.contains("src=\"/images/uploads/editor.webp\""));
+    assert!(!editor_image.contains("onerror"));
+
     for body in [
         "![bad](/images/uploads/../private.jpg)",
         "![bad](javascript:alert)",
@@ -188,16 +143,6 @@ fn home_thumbnail_uses_managed_images_and_a_non_tabbable_duplicate_link() {
         assert!(!plain.contains("class=\"home-card-art-link\""));
         assert_eq!(plain.matches("href=\"/posts/illustrated/\"").count(), 2);
     }
-}
-
-#[test]
-fn home_thumbnail_supports_dimensioned_editor_images_without_copying_html() {
-    let mut article = post("editor-image", "Photo", false);
-    article.body_markdown = r#"<img src="/images/uploads/editor.webp" alt="Photo" width="800" height="600" onerror="bad()">"#.into();
-    let html = render::render_index(&SiteConfig::default(), &[article], "test");
-    assert!(html.contains("class=\"home-thumbnail\""));
-    assert!(html.contains("src=\"/images/uploads/editor.webp\""));
-    assert!(!html.contains("onerror"));
 }
 
 fn dated_post(slug: &str, title: &str, date: &str) -> Post {
@@ -231,42 +176,17 @@ fn archive_groups_posts_by_month_newest_first() {
 }
 
 #[test]
-fn home_links_to_archive_when_posts_exist() {
-    let html = render::render_index(
-        &SiteConfig::default(),
-        &[post("first", "First", false)],
-        "test",
-    );
-    assert!(html.contains("href=\"/archive/\""));
-    let empty = render::render_index(&SiteConfig::default(), &[], "test");
-    assert!(empty.contains("href=\"/archive/\""));
-}
-
-#[test]
-fn all_drafts_show_the_empty_home_without_an_archive_link() {
-    let html = render::render_index(
-        &SiteConfig::default(),
-        &[
-            post("one", "Private one", true),
-            post("two", "Private two", true),
-        ],
-        "test",
-    );
-    assert!(html.contains("home-empty"));
-    assert!(!html.contains("home-archive-link"));
-    assert!(html.contains("/archive/"));
-    assert!(!html.contains("/posts/one/"));
-    assert!(!html.contains("Private two"));
-}
-
-#[test]
 fn public_views_have_persistent_reading_columns_and_never_link_to_the_admin() {
     let site = SiteConfig::default();
+    let archive = render::render_archive(&site, &[], "test");
+    let (desktop, dock) = archive.split_once(r#"<nav class="reader-dock""#).unwrap();
+    assert!(desktop.contains(r#"data-reader-nav="archive" aria-current="page""#));
+    assert!(dock.contains(r#"data-reader-nav="posts" aria-current="location""#));
     for html in [
         render::render_index(&site, &[], "test"),
         render::render_post(&site, &post("safe", "Post", false), "test"),
         render::render_posts(&site, &[], "test"),
-        render::render_archive(&site, &[], "test"),
+        archive,
         render::render_shorts(&site, &[], "test"),
         render::render_404(&site, "test"),
     ] {

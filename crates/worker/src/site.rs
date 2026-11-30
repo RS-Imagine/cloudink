@@ -2,18 +2,23 @@ use worker::Context;
 use worker::js_sys::{Array, JSON, Object, Uint8Array};
 use worker::wasm_bindgen::{JsCast, JsValue};
 use worker::wasm_bindgen_futures::JsFuture;
-use worker::web_sys::{Blob, FormData, Headers, ReadableStream, Request, Response, Url};
+use worker::web_sys::{Blob, Headers, ReadableStream, Request, Response, Url};
 use worker::worker_sys::R2Bucket;
 
 use crate::html_rewriter::JsResult;
-use crate::http::{error, json_input};
+use crate::http::{error, form_input, json_input};
 use crate::icon::{self, PREFIX as ICON_PREFIX};
+use crate::media::MAX_IMAGE;
 use crate::public_cache::{self as cache, Group, not_modified, stream_response, text_response};
-use crate::runtime::{attribute, cancel_body, get, json, only_if, parse_object, property, set};
+use crate::runtime::{
+    attribute, cancel_body, get, json, limited_body, only_if, parse_object, property, set,
+};
 use crate::{image_references, models, publishing, site_assets};
 
 const DRAFT_SITE: &str = "draft-site.json";
 const ICON_CACHE: &str = "public, max-age=31536000, immutable";
+// Fits four full-color derivative PNGs, a favicon and multipart framing.
+const DERIVATIVE_FORM_LIMIT: u32 = 4 * 1024 * 1024;
 
 pub async fn handle(request: &Request, storage: &R2Bucket) -> JsResult<Response> {
     let url = Url::new(&request.url())?;
@@ -102,12 +107,20 @@ async fn upload_icon(request: &Request, storage: &R2Bucket) -> JsResult<Response
         .unwrap_or_default()
         .to_ascii_lowercase();
     if content_type.starts_with("multipart/form-data") {
-        let form = read_form(request, "无法解析上传的图标表单，请重试。").await?;
+        let form = form_input(
+            request,
+            MAX_IMAGE + DERIVATIVE_FORM_LIMIT,
+            "无法解析上传的图标表单，请重试。",
+        )
+        .await?;
         let file = form.get("file");
         if !file.is_truthy() || file.is_string() {
             return Err(error(400, "请选择网站图标文件。"));
         }
         let file: Blob = file.unchecked_into();
+        if file.size() > f64::from(MAX_IMAGE) {
+            return Err(icon_too_large());
+        }
         let bytes = JsFuture::from(file.array_buffer()).await?;
         let icon = icon::inspect(Uint8Array::new(&bytes)).await?;
         let key = property(&icon, "key").as_string().unwrap_or_default();
@@ -128,8 +141,8 @@ async fn upload_icon(request: &Request, storage: &R2Bucket) -> JsResult<Response
         );
     }
 
-    let bytes = JsFuture::from(request.array_buffer()?).await?;
-    let icon = icon::inspect(Uint8Array::new(&bytes)).await?;
+    let bytes = limited_body(request, MAX_IMAGE, icon_too_large).await?;
+    let icon = icon::inspect(bytes).await?;
     let key = property(&icon, "key");
     let key_text = key.as_string().unwrap_or_default();
     let existing = JsFuture::from(storage.head(key_text.clone())?).await?;
@@ -144,8 +157,17 @@ async fn upload_icon(request: &Request, storage: &R2Bucket) -> JsResult<Response
     icon_response(&icon, None, ready, false)
 }
 
+fn icon_too_large() -> JsValue {
+    error(413, "网站图标最多 10 MiB。")
+}
+
 async fn backfill_icon(request: &Request, storage: &R2Bucket) -> JsResult<Response> {
-    let form = read_form(request, "无法解析派生图标表单，请重试。").await?;
+    let form = form_input(
+        request,
+        DERIVATIVE_FORM_LIMIT,
+        "无法解析派生图标表单，请重试。",
+    )
+    .await?;
     let Some(key) = form
         .get("key")
         .as_string()
@@ -168,15 +190,6 @@ async fn backfill_icon(request: &Request, storage: &R2Bucket) -> JsResult<Respon
             ("created", created.into()),
         ],
     )
-}
-
-async fn read_form(request: &Request, message: &str) -> JsResult<FormData> {
-    let form = match request.form_data() {
-        Ok(promise) => JsFuture::from(promise).await,
-        Err(error) => Err(error),
-    };
-    form.map(JsCast::unchecked_into)
-        .map_err(|_| error(400, message))
 }
 
 async fn put_icon_objects(storage: &R2Bucket, items: &Array) -> JsResult<Array> {

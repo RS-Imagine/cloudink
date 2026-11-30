@@ -120,16 +120,11 @@ fn protect(response: Response, asset: bool) -> JsResult<Response> {
 }
 
 async fn config_response(url: &Url, storage: &R2Bucket) -> JsResult<Response> {
-    let (account, draft_site, pointer) = try_join!(
+    let (account, pointer) = try_join!(
         async { JsFuture::from(storage.head("auth/account.json".to_owned())?).await },
-        read_json(storage, "draft-site.json"),
         read_json(storage, "state/published.json"),
     )?;
-    let from_site = |field, fallback: JsValue| {
-        let saved = property(&draft_site, field);
-        if !saved.is_null() && !saved.is_undefined() {
-            return saved;
-        }
+    let published_value = |field, fallback: JsValue| {
         let published = property(&pointer, field);
         if published.is_null() || published.is_undefined() {
             fallback
@@ -144,8 +139,8 @@ async fn config_response(url: &Url, storage: &R2Bucket) -> JsResult<Response> {
             ("siteUrl", origin.as_str().into()),
             ("imageOrigin", format!("{origin}/images").into()),
             ("initialized", account.is_truthy().into()),
-            ("siteIcon", from_site("siteIcon", "".into())),
-            ("siteIconSize", from_site("siteIconSize", 0.into())),
+            ("siteIcon", published_value("siteIcon", "".into())),
+            ("siteIconSize", published_value("siteIconSize", 0.into())),
         ],
     )
 }

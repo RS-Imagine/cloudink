@@ -5,13 +5,13 @@ use worker::web_sys::{Blob, File, FormData, Headers, ReadableStream, Request, Re
 use worker::worker_sys::{R2Bucket, R2Object, R2ObjectBody};
 
 use crate::html_rewriter::JsResult;
-use crate::http::error;
+use crate::http::{error, form_input};
 use crate::image_header::{ImageInfo, ImageType, image_info, image_type};
 use crate::media::{MAX_IMAGE, valid_image_key};
-use crate::public_cache::{response_init, stream_response};
+use crate::public_cache::stream_response;
 use crate::runtime::{
-    attribute, cancel_body, get, js_number, js_string, json, json_object, limited_body, object,
-    only_if, property, set, sha256_hex,
+    attribute, cancel_body, get, js_number, js_string, json, json_object, object, only_if,
+    property, set, sha256_hex,
 };
 
 pub const WIDTHS: [u32; 3] = [640, 1280, 1920];
@@ -58,20 +58,6 @@ async fn read_image(url: &Url, storage: &R2Bucket) -> JsResult<Response> {
     headers.set("Content-Security-Policy", "sandbox; default-src 'none'")?;
     let body: ReadableStream = property(&image, "body").unchecked_into();
     stream_response(Some(&body), 200, &headers)
-}
-
-async fn read_form(request: &Request, limit: u32) -> JsResult<FormData> {
-    let bytes = limited_body(request, limit, || error(413, "上传内容太大。")).await?;
-    let headers = Headers::new()?;
-    headers.set(
-        "Content-Type",
-        &request.headers().get("Content-Type")?.unwrap_or_default(),
-    )?;
-    let response =
-        Response::new_with_opt_js_u8_array_and_init(Some(&bytes), &response_init(200, &headers))?;
-    Ok(JsFuture::from(response.form_data()?)
-        .await?
-        .unchecked_into())
 }
 
 struct Variant {
@@ -188,7 +174,12 @@ struct Upload {
 }
 
 async fn upload(request: &Request, storage: &R2Bucket) -> JsResult<Response> {
-    let form = read_form(request, MAX_IMAGE + VARIANTS_BODY_LIMIT).await?;
+    let form = form_input(
+        request,
+        MAX_IMAGE + VARIANTS_BODY_LIMIT,
+        "无法解析图片表单，请重试。",
+    )
+    .await?;
     let file = form.get("file");
     if !file.is_truthy() || file.is_string() {
         return Err(error(400, "请选择图片。"));
@@ -370,7 +361,7 @@ pub fn add_presentation(
 }
 
 async fn optimize(request: &Request, storage: &R2Bucket) -> JsResult<Response> {
-    let form = read_form(request, VARIANTS_BODY_LIMIT).await?;
+    let form = form_input(request, VARIANTS_BODY_LIMIT, "无法解析图片表单，请重试。").await?;
     let Some(key) = form.get("key").as_string().filter(|key| {
         valid_image_key(key)
             && parent_key(key) == key

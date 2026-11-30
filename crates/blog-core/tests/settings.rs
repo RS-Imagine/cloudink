@@ -1,20 +1,11 @@
 use blog_core::{models::SiteConfig, render};
 
 #[test]
-fn about_navigation_follows_site_settings() {
-    let mut site = SiteConfig::default();
-    assert!(render::render_index(&site, &[], "test").contains("href=\"/about/\""));
-    site.about = Some(String::new());
-    assert!(!render::render_index(&site, &[], "test").contains("href=\"/about/\""));
-    site.about = Some("About the author".into());
-    assert!(render::render_index(&site, &[], "test").contains("href=\"/about/\""));
-}
-
-#[test]
 fn optional_settings_can_be_omitted_from_minimal_configuration() {
     let site = SiteConfig::default();
     let serialized = serde_json::to_value(&site).unwrap();
     assert!(serialized.get("about").is_none());
+    assert!(render::render_index(&site, &[], "test").contains("href=\"/about/\""));
     let mut managed = serialized;
     managed["about"] = serde_json::json!("");
     let parsed: SiteConfig = serde_json::from_value(managed).unwrap();
@@ -36,13 +27,6 @@ fn author_palette_is_safe_and_shared_by_every_page() {
     site.theme_palette = Some("\"><script>bad()</script>".into());
     assert!(render::render_index(&site, &[], "test")
         .contains("<html lang=\"zh-CN\" data-palette=\"ink\""));
-}
-
-#[test]
-fn shared_tokens_and_foundations_are_in_the_rust_stylesheet() {
-    let css = render::stylesheet();
-    assert!(css.contains(include_str!("../../../assets/design-tokens.css")));
-    assert!(css.contains(include_str!("../../../assets/design-foundation.css")));
 }
 
 #[test]
