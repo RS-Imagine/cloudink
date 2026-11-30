@@ -52,17 +52,13 @@ mod tests {
     }
 
     #[test]
-    fn slugify_basic() {
-        assert_eq!(slugify("Hello World!"), "hello-world");
-    }
-
-    #[test]
-    fn slugify_consecutive_specials() {
-        assert_eq!(slugify("A--B  C"), "a-b-c");
-    }
-
-    #[test]
-    fn slugify_empty_falls_back() {
-        assert_eq!(slugify("!!!"), "post");
+    fn slugify_normalizes_and_supplies_a_fallback() {
+        for (input, expected) in [
+            ("Hello World!", "hello-world"),
+            ("A--B  C", "a-b-c"),
+            ("!!!", "post"),
+        ] {
+            assert_eq!(slugify(input), expected);
+        }
     }
 }

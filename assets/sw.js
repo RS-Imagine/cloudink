@@ -1,11 +1,12 @@
 // Refresh previously visited sections when opening the site. Serve in-site reads from cache.
 const CACHE_PREFIX = 'cloudink-reader-';
-const CACHE_NAME = CACHE_PREFIX + 'v6';
+const CACHE_NAME = CACHE_PREFIX + 'v7';
 const READER_BUNDLES = ['/client.js', '/theme.js', '/styles.css'];
 const READER_ASSETS = [...READER_BUNDLES, '/search_index.json'];
 const READER_SECTIONS = new Set(['/', '/post/', '/shorts/', '/archive/', '/about/']);
 const LIST_PAGE = /^(\/(post|shorts)\/(?:author\/[0-9a-f]{32}\/)?)page\/[1-9]\d*\/$/;
 const AUTHOR_LIST = /^\/(?:post|shorts)\/author\/[0-9a-f]{32}\/$/;
+const ARTICLE_PAGE = /^\/posts\/[A-Za-z0-9_-]{1,100}(?:\/|\/index\.html)?$/;
 const STATIC_ASSETS = ['/', ...READER_BUNDLES, '/favicon.svg', '/manifest.webmanifest'];
 const openingRefreshes = new Map();
 
@@ -42,11 +43,13 @@ function cacheKeyFor(request) {
   return url.href;
 }
 async function storeResponse(key, response) {
-  if (!response || !response.ok) return;
   if (response.type && response.type !== 'basic' && response.type !== 'default') return;
+  const removed = response.status === 404 || response.status === 410;
+  if (!response.ok && !removed) return;
   try {
     const cache = await caches.open(CACHE_NAME);
-    await cache.put(key, response.clone());
+    if (removed) await cache.delete(key);
+    else await cache.put(key, response.clone());
   } catch {
     // Cache quota or unavailable storage must not break an online response.
   }
@@ -77,7 +80,7 @@ async function cacheFirst(request, key) {
 }
 
 async function readReaderPage(request, key, pathname) {
-  if (request.cache === 'no-cache') return networkFirst(request, key);
+  if (request.cache === 'no-cache' || ARTICLE_PAGE.test(pathname)) return networkFirst(request, key);
   const pending = openingRefreshes.get(key);
   if (!pending) return cacheFirst(request, key);
   const cached = await cachedResponse(key);

@@ -4,6 +4,7 @@
   let highlighter = null;
   let retryMathFonts = false;
   const path = '/reader-assets/';
+  const ARTICLE_PAGE = /^\/posts\/[A-Za-z0-9_-]{1,100}(?:\/|\/index\.html)?$/;
   function feedback(id) {
     let node = document.getElementById(id);
     if (node) return node;
@@ -666,7 +667,9 @@
           const page = {
             url: resolved,
             html,
-            cacheable: !response.headers.has('X-CloudInk-Opening-Refresh'),
+            cacheable:
+              !ARTICLE_PAGE.test(finalUrl.pathname) &&
+              !response.headers.has('X-CloudInk-Opening-Refresh'),
           };
           if (resolved === targetUrl && page.cacheable) swup.cache.set(resolved, page);
           if (
@@ -775,7 +778,8 @@
         visit.cache.write =
           typeof cache === 'object' ? (cache.write ?? visit.cache.write) : !!cache;
       }
-      let page = visit.cache.read ? swup.cache.get(visit.to.url) : null;
+      const articleVisit = ARTICLE_PAGE.test(new URL(visit.to.url, location.href).pathname);
+      let page = visit.cache.read && !articleVisit ? swup.cache.get(visit.to.url) : null;
       if (!page) {
         skeletonTimer = setTimeout(() => {
           if (pending === visit) showSkeleton(visit.to.url);
@@ -803,7 +807,8 @@
             headers: { ...swup.options.requestHeaders, ...options.headers },
             signal: current.signal,
           });
-          if (!response.ok) throw new Error('文章暂时无法读取。');
+          if (!response.ok && response.status !== 404 && response.status !== 410)
+            throw new Error('文章暂时无法读取。');
           if (!response.headers.get('Content-Type')?.includes('text/html')) {
             await response.body?.cancel();
             if (pending === visit && !current.signal.aborted) native();
@@ -817,7 +822,10 @@
           page = {
             url: url.pathname + url.search,
             html: await response.text(),
-            cacheable: !response.headers.has('X-CloudInk-Opening-Refresh'),
+            cacheable:
+              response.ok &&
+              !ARTICLE_PAGE.test(url.pathname) &&
+              !response.headers.has('X-CloudInk-Opening-Refresh'),
           };
         }
         const doc = new DOMParser().parseFromString(page.html, 'text/html');

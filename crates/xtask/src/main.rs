@@ -42,7 +42,7 @@ fn dev(root: &Path) -> Result<()> {
     let mut wrangler = Command::new(npm);
     wrangler
         .current_dir(root)
-        .args(["exec", "--yes", "--package=wrangler@4.145.0", "--"])
+        .args(["exec", "--yes", "--package=wrangler@4.169.1", "--"])
         .args(["wrangler", "dev", "--local", "--ip", &host, "--port"])
         .arg(port.to_string());
 

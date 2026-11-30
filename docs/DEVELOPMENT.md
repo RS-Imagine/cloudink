@@ -18,7 +18,7 @@ CloudInk 使用单个 Cloudflare Worker 和一个私有 R2 桶。Rust/WASM 负�
 
 ```bash
 cargo xtask build
-npm exec --yes --package=wrangler@4.145.0 -- wrangler deploy --dry-run --outdir build-work/deploy-check
+npm exec --yes --package=wrangler@4.169.1 -- wrangler deploy --dry-run --outdir build-work/deploy-check
 ```
 
 `cargo xtask build` 准备浏览器 Rust/WASM、前后台资源和 Worker 模块。它调用固定版本的 esbuild 命令行处理浏览器 JavaScript 和 CSS。Wrangler 根据根目录的 `wrangler.jsonc` 部署 workers-rs 生成的入口。
@@ -116,7 +116,7 @@ Markdown 公式预处理使用现有 pulldown-cmark 的源位置识别代码范�
 
 图片删除先检查线上版本、进行中的发布、文章草稿、短记及设置引用；异常或超限时不判定为未引用。原图与压缩版本按组保护与删除。已有图片优化支持暂停、续跑及失败重试，更新已发布页面需单独执行 rebuild。
 
-网站图标仅接受不超过 256 KiB 的 SVG/ICO。SVG 重写为静态白名单内容，ICO 校验目录、尺寸与像素数据；图标采用内容地址，保存应用后台，发布应用前台。
+网站图标的原图上限为 10 MiB。SVG 重写为静态白名单内容，ICO 校验目录、尺寸与像素数据。图标采用内容地址，保存后应用后台，随网站信息发布后应用前台。
 
 备份 ZIP 包含设置、原稿、图片与 SHA-256 校验，不导入账号或线上指针。恢复先校验清单，文章与短记均优先选择备份草稿而非旧发布稿，内容仍作为草稿导入。已删除原稿可通过删除标记的 ETag 条件写入恢复；正常原稿的不同内容、已改址原稿及并发变化仍受冲突保护，不自动发布或修改线上指针；中断可保留已恢复部分并重试。备份上限为 2000 张原图及对应至多 8000 个图片对象，8 MB 原稿、100 MB 文字和图片总量。
 

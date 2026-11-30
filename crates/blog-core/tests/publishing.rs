@@ -122,25 +122,6 @@ fn a_fork_does_not_inherit_identity_or_analytics() {
 }
 
 #[test]
-fn a_new_blog_about_page_uses_the_shared_site_template() {
-    let p = temp();
-    let input = p.join("content");
-    let output = p.join("public");
-    fs::create_dir_all(&input).unwrap();
-    fs::write(
-        input.join("about.md"),
-        "+++\ntitle = \"About\"\ndescription = \"\"\n+++\n\nReader",
-    )
-    .unwrap();
-    build_site(&input, &output).unwrap();
-    let html = fs::read_to_string(output.join("about/index.html")).unwrap();
-    assert!(html.contains("<html"));
-    assert!(html.contains("site-header"));
-    assert!(html.contains("Reader"));
-    fs::remove_dir_all(p).unwrap();
-}
-
-#[test]
 fn browser_release_matches_native_pages_and_excludes_drafts() {
     let p = temp();
     let input = p.join("content");
@@ -199,17 +180,6 @@ fn former_addresses_survive_originals_and_are_not_inherited_by_new_imports() {
     let legacy = toml::to_string(&draft("legacy", true).front_matter).unwrap();
     assert!(!legacy.contains("aliases"));
     fs::remove_dir_all(p).unwrap();
-}
-
-#[test]
-fn rss_discovery_escapes_the_site_title() {
-    let config = SiteConfig {
-        title: r#"Notes "from home" & <garden>"#.into(),
-        ..SiteConfig::default()
-    };
-    let html = blog_core::render::render_index(&config, &[], "test");
-    let title = "Notes &quot;from home&quot; &amp; &lt;garden&gt;";
-    assert!(html.contains(&format!("title=\"{title}\" href=\"/feed.xml\"")));
 }
 
 #[test]

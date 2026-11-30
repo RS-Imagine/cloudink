@@ -270,6 +270,7 @@ export function configureSiteIcon({ api, notice }) {
     $('site-icon-status').dataset.tone = 'pending';
     const task = (async () => {
       if (!file.size) throw new Error('请选择非空的图片文件。');
+      if (file.size > 10 * 1024 * 1024) throw new Error('网站图标最多 10 MiB。');
       const kind = await sniffKind(file);
       if (!kind)
         throw new Error(

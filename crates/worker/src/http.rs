@@ -1,8 +1,10 @@
 use worker::js_sys::{Error, JsString, RegExp, Uint8Array, WeakSet};
 use worker::wasm_bindgen::{self, JsCast, JsValue, prelude::wasm_bindgen};
-use worker::web_sys::Request;
+use worker::wasm_bindgen_futures::JsFuture;
+use worker::web_sys::{FormData, Headers, Request, Response};
 
 use crate::html_rewriter::JsResult;
+use crate::public_cache::response_init;
 use crate::runtime::{limited_body, property, set};
 
 thread_local! {
@@ -77,4 +79,20 @@ pub async fn json_input(request: &Request, max: u32) -> JsResult<JsValue> {
             error(400, "请求格式不正确。")
         }
     })
+}
+
+pub async fn form_input(request: &Request, max: u32, invalid: &str) -> JsResult<FormData> {
+    let bytes = limited_body(request, max, || error(413, "上传内容太大。")).await?;
+    let headers = Headers::new()?;
+    headers.set(
+        "Content-Type",
+        &request.headers().get("Content-Type")?.unwrap_or_default(),
+    )?;
+    let response =
+        Response::new_with_opt_js_u8_array_and_init(Some(&bytes), &response_init(200, &headers))?;
+    let form = response.form_data().map_err(|_| error(400, invalid))?;
+    JsFuture::from(form)
+        .await
+        .map(JsCast::unchecked_into)
+        .map_err(|_| error(400, invalid))
 }

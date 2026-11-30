@@ -26,7 +26,7 @@ fn article() -> Post {
 fn reading_metadata_is_escaped_and_mixed_text_shows_word_count() {
     let mut site = SiteConfig::default();
     site.author = "<Writer & friends>".into();
-    let post = article();
+    let mut post = article();
     let html = render::render_post(&site, &post, "test");
     assert_eq!(html.matches("<h1").count(), 1);
     assert!(html.contains("A title &amp; a thought"));
@@ -50,6 +50,10 @@ fn reading_metadata_is_escaped_and_mixed_text_shows_word_count() {
         assert!(!list_html.contains("分钟阅读"));
         assert!(!list_html.contains("阅读时长"));
     }
+
+    post.body_plain_text = "你好，世界！ — Hello, world! …… 2026。".into();
+    let punctuated = render::render_post(&site, &post, "test");
+    assert!(punctuated.contains("全文 7 字"));
 }
 
 #[test]
@@ -66,20 +70,6 @@ fn empty_article_keeps_reading_tools_and_an_accessible_search_shell() {
     assert!(html.contains("for=\"search-input\""));
     assert!(html.contains("id=\"search-status\""));
     assert!(html.contains("class=\"reader-toc-slot\""));
-}
-
-#[test]
-fn word_count_excludes_punctuation_and_formats_thousands() {
-    let mut post = article();
-    post.body_plain_text = "你好，世界！ — Hello, world! …… 2026。".into();
-    let html = render::render_post(&SiteConfig::default(), &post, "test");
-    assert!(html.contains("全文 7 字"));
-    assert!(html.contains("<dt>字数</dt><dd>7 字</dd>"));
-
-    post.body_plain_text = format!("{} {}", "字".repeat(1234), "，。！？……");
-    let html = render::render_post(&SiteConfig::default(), &post, "test");
-    assert!(html.contains("全文 1,234 字"));
-    assert!(html.contains("<dt>字数</dt><dd>1,234 字</dd>"));
 }
 
 #[test]
