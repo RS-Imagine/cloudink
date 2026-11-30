@@ -361,19 +361,22 @@ const bootCloudInkClient = () => {
     );
   };
   const expandedPostLists = new Map();
-  function mountPostList() {
-    let host = document.querySelector('.post-index');
-    if (!host) return;
+  function mountPostList(host, loadFilteredPage) {
+    const results = host.querySelector('.post-index-results') || host;
     const listUrl = location.pathname + location.search;
-    const expanded = expandedPostLists.get(listUrl);
-    if (expanded && expanded.dataset.postRevision === host.dataset.postRevision) {
-      const restored = expanded.cloneNode(true);
-      host.replaceWith(restored);
-      host = restored;
-    } else {
-      expandedPostLists.delete(listUrl);
+    const canRestore = loadFilteredPage || !new URLSearchParams(location.search).has('author');
+    if (canRestore) {
+      const expanded = expandedPostLists.get(listUrl);
+      if (expanded && expanded.revision === host.dataset.postRevision) {
+        results.innerHTML = expanded.html;
+        host.dataset.postEnd = expanded.end;
+      } else {
+        expandedPostLists.delete(listUrl);
+      }
     }
     const listRoot = host.dataset.listRoot || '/post/';
+    const batchSize = Number(host.dataset.postBatch || 10);
+    const total = Number(host.dataset.postTotal);
     const list = host.querySelector('.post-index-list');
     const next = host.querySelector('#post-list-next');
     const footer = host.querySelector('.post-index-pagination');
@@ -387,60 +390,61 @@ const bootCloudInkClient = () => {
       observer = null;
     async function load(manual = false) {
       if (loading || disposed || next.hidden || refreshRequired) return;
-      const target = new URL(next.href, location.href);
-      if (!isListBatch(target, listRoot)) return;
+      const target = loadFilteredPage ? null : new URL(next.href, location.href);
+      if (target && !isListBatch(target, listRoot)) return;
       loading = true;
       automatic = true;
-      request = new AbortController();
-      const timeout = setTimeout(() => request?.abort(), 12000);
+      request = target ? new AbortController() : null;
+      const timeout = request ? setTimeout(() => request.abort(), 12000) : undefined;
       footer.setAttribute('aria-busy', 'true');
       next.setAttribute('aria-disabled', 'true');
       status.textContent = '正在加载下一批文章…';
       let changed = false;
       try {
-        const response = await fetch(target, {
-          headers: {
-            Accept: 'text/html',
-            'X-CloudInk-List-Revision': host.dataset.postRevision || '',
-          },
-          signal: request.signal,
-        });
-        if (!response.ok || new URL(response.url).origin !== location.origin) {
-          await response.body?.cancel();
-          throw new Error('Article batch unavailable');
+        const end = Number(host.dataset.postEnd);
+        let items, following;
+        if (loadFilteredPage) {
+          items = await loadFilteredPage(Math.floor(end / batchSize) + 1);
+        } else {
+          const response = await fetch(target, {
+            headers: {
+              Accept: 'text/html',
+              'X-CloudInk-List-Revision': host.dataset.postRevision || '',
+            },
+            signal: request.signal,
+          });
+          if (!response.ok || new URL(response.url).origin !== location.origin) {
+            await response.body?.cancel();
+            throw new Error('Article batch unavailable');
+          }
+          const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
+          if (disposed || !host.isConnected) return;
+          const batch = doc.querySelector('.post-index');
+          if (!batch) throw new Error('Invalid article batch');
+          if (batch.dataset.postRevision !== host.dataset.postRevision) {
+            automatic = false;
+            refreshRequired = true;
+            status.textContent = '文章列表已更新，请刷新后继续浏览。';
+            next.href = listUrl;
+            next.textContent = '刷新文章列表';
+            return;
+          }
+          if (Number(batch.dataset.postStart) !== end + 1)
+            throw new Error('Out-of-order article batch');
+          items = [...(batch.querySelector('.post-index-list')?.children || [])];
+          following = batch.querySelector('#post-list-next')?.href;
         }
-        const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
         if (disposed || !host.isConnected) return;
-        const batch = doc.querySelector('.post-index');
-        const items = [...(batch?.querySelector('.post-index-list')?.children || [])];
-        if (!batch || !items.length || items.length > 10) throw new Error('Invalid article batch');
-        if (batch.dataset.postRevision !== host.dataset.postRevision) {
-          automatic = false;
-          refreshRequired = true;
-          status.textContent = '文章列表已更新，请刷新后继续浏览。';
-          next.href = listUrl;
-          next.textContent = '刷新文章列表';
-          return;
-        }
-        if (Number(batch.dataset.postStart) !== Number(host.dataset.postEnd) + 1)
-          throw new Error('Out-of-order article batch');
+        if (!items.length || items.length > batchSize) throw new Error('Invalid article batch');
         const added = items.map((item) => document.importNode(item, true));
         list.append(...added);
-        host.dataset.postEnd = batch.dataset.postEnd;
-        const following = batch.querySelector('#post-list-next');
-        if (following) next.href = following.href;
-        else {
+        host.dataset.postEnd = String(end + items.length);
+        if (following) next.href = following;
+        if (loadFilteredPage ? end + items.length >= total : !following) {
           next.hidden = true;
           observer?.disconnect();
         }
-        status.textContent =
-          '已显示第 ' +
-          host.dataset.postStart +
-          '–' +
-          host.dataset.postEnd +
-          ' 篇，共 ' +
-          host.dataset.postTotal +
-          ' 篇。';
+        status.textContent = `已显示第 ${host.dataset.postStart}–${host.dataset.postEnd} 篇，共 ${total} 篇。`;
         next.textContent = '继续浏览';
         if (manual) added[0].querySelector('a')?.focus({ preventScroll: true });
         changed = true;
@@ -453,10 +457,14 @@ const bootCloudInkClient = () => {
       } finally {
         clearTimeout(timeout);
         loading = false;
-        footer.removeAttribute('aria-busy');
+        if (!disposed) footer.removeAttribute('aria-busy');
         next.removeAttribute('aria-disabled');
-        if (changed && !disposed && host.isConnected && host.dataset.postRevision)
-          expandedPostLists.set(listUrl, host.cloneNode(true));
+        if (canRestore && changed && !disposed && host.isConnected && host.dataset.postRevision)
+          expandedPostLists.set(listUrl, {
+            revision: host.dataset.postRevision,
+            html: results.innerHTML,
+            end: host.dataset.postEnd,
+          });
       }
     }
     const click = (event) => {
@@ -482,12 +490,13 @@ const bootCloudInkClient = () => {
       );
       observer.observe(footer);
     }
-    cleanupFunctions.push(() => {
+    return () => {
       disposed = true;
       request?.abort();
       observer?.disconnect();
+      footer.removeAttribute('aria-busy');
       next.removeEventListener('click', click);
-    });
+    };
   }
 
   function mountShortsFeed(visit, loadFilteredPage) {
@@ -1772,28 +1781,112 @@ const bootCloudInkClient = () => {
     };
   }
 
-  function mountShortsSources(visit) {
-    const host = document.querySelector('.shorts-layout');
-    const filter = host?.querySelector('[data-shorts-filter]');
-    const results = host?.querySelector('.shorts-results');
-    const status = host?.querySelector('.shorts-filter-status');
-    const calendar = document.querySelector('#shorts-cal-panel [data-shorts-cal-root]');
-    if (!filter || !results || !status || !calendar) {
-      const dispose = mountShortsFeed(visit);
+  function replaceShortsResults(host, results, calendar, items, cards, batch) {
+    const days = Object.create(null);
+    for (const { id, date } of items) {
+      const day = date.slice(0, 10);
+      days[day] = { count: (days[day]?.count || 0) + 1, firstId: id };
+    }
+    calendar.dataset.shortsCal = JSON.stringify(days);
+    const peek = cards[batch];
+    if (peek) {
+      peek.classList.add('shorts-peek');
+      peek.setAttribute('aria-hidden', 'true');
+      peek.dataset.shortsPeek = 'true';
+      for (const part of peek.children) part.setAttribute('inert', '');
+    }
+    results.innerHTML =
+      '<div id="shorts-feed" class="shorts-feed"></div><div class="shorts-expand-wrap" hidden><button type="button" class="plain-button shorts-expand-btn" id="shorts-expand-btn" aria-expanded="false" aria-controls="shorts-feed">展开更多</button></div><nav class="shorts-pagination" aria-label="短记分页" hidden><p id="shorts-list-status" class="shorts-status" role="status"></p></nav>';
+    const feed = results.querySelector('#shorts-feed');
+    feed.append(...cards);
+    if (!cards.length) {
+      const empty = document.createElement('p');
+      empty.className = 'shorts-empty';
+      empty.textContent = '没有匹配的短记。';
+      feed.append(empty);
+    }
+    delete host.dataset.shortsNextUrl;
+    host.querySelector('.shorts-count').textContent = '共 ' + items.length + ' 条';
+  }
+
+  function replacePostResults(host, results, items, cards, batch, filtered) {
+    const list = results.querySelector('.post-index-list');
+    const footer = results.querySelector('.post-index-pagination');
+    list.replaceChildren(...cards);
+    list.start = 1;
+    list.hidden = footer.hidden = items.length === 0;
+    results.querySelector('.post-index-empty')?.remove();
+    if (!items.length) {
+      const empty = document.createElement('p');
+      empty.className = 'post-index-empty';
+      empty.textContent = '没有匹配的文章。';
+      results.append(empty);
+    }
+    footer.querySelector('[rel="prev"]')?.remove();
+    footer.querySelector('#post-list-next')?.remove();
+    if (items.length > batch) {
+      const next = document.createElement(filtered ? 'button' : 'a');
+      if (filtered) next.type = 'button';
+      else {
+        next.href = '/post/page/2/';
+        next.setAttribute('data-no-swup', '');
+      }
+      next.id = 'post-list-next';
+      next.className = 'plain-button';
+      next.textContent = '继续浏览';
+      footer.querySelector('div').prepend(next);
+    }
+    footer.querySelector('#post-list-status').textContent =
+      `已显示第 1–${cards.length} 篇，共 ${items.length} 篇。`;
+    host.querySelector('.post-index-count').textContent = '共 ' + items.length + ' 篇';
+  }
+
+  function mountAuthorFilters(visit, section) {
+    const shorts = section === 'shorts';
+    const hostSelector = shorts ? '.shorts-layout' : '.post-index';
+    const host = document.querySelector(hostSelector);
+    if (!host) return;
+    const filter = host.querySelector(`[data-${section}-filter]`);
+    const results = host.querySelector(shorts ? '.shorts-results' : '.post-index-results');
+    const status = host.querySelector(`.${section}-filter-status`);
+    const calendar = shorts
+      ? document.querySelector('#shorts-cal-panel [data-shorts-cal-root]')
+      : null;
+    const mountList = shorts
+      ? (loadPage) => mountShortsFeed(visit, loadPage)
+      : (loadPage) => mountPostList(host, loadPage);
+    if (!filter || !results || !status || (shorts && !calendar)) {
+      const dispose = mountList();
       if (dispose) cleanupFunctions.push(dispose);
       return;
     }
 
+    const root = `/${section}/`;
+    const name = shorts ? '短记' : '文章';
+    const unit = shorts ? '条' : '篇';
+    const authorAttr = shorts ? 'data-shorts-source' : 'data-post-author';
+    const catalogKey = shorts ? 'notes' : 'posts';
+    const listId = shorts ? 'shorts-feed' : 'post-index-list';
+    const itemSelector = `#${listId} > ${shorts ? '.short-card' : '[data-post-slug]'}`;
+    const itemId = (item) => (shorts ? item.id : item.dataset.postSlug);
+    const revisionKey = section + 'Revision';
+    const startKey = section + 'Start';
+    const endKey = section + 'End';
+    const totalKey = section + 'Total';
+    const batchKey = section + 'Batch';
+    const unavailable = `${name}暂时无法加载，请重试。`;
+    const changed = `${name}刚刚更新，请再试一次筛选。`;
+
     const controls = new Map();
     let displayed = new Set();
-    for (const link of filter.querySelectorAll('a[data-shorts-source]')) {
-      const id = link.dataset.shortsSource;
+    for (const link of filter.querySelectorAll(`a[${authorAttr}]`)) {
+      const id = link.getAttribute(authorAttr);
       const control = document.createElement('button');
       control.type = 'button';
       control.className = link.className;
-      control.append(...link.childNodes);
-      control.dataset.shortsSource = id;
-      control.setAttribute('aria-controls', 'shorts-feed');
+      control.textContent = link.textContent;
+      control.setAttribute(authorAttr, id);
+      control.setAttribute('aria-controls', listId);
       if (link.hasAttribute('aria-current')) displayed.add(id);
       controls.set(id, control);
       link.replaceWith(control);
@@ -1804,40 +1897,39 @@ const bootCloudInkClient = () => {
     let catalogRequest;
     const requests = new AbortController();
     const pages = new Map();
-    const initialPage = {
-      revision: host.dataset.shortsRevision,
-      cards: new Map(
-        [...results.querySelectorAll('.short-card')].map((card) => [card.id, card.cloneNode(true)]),
-      ),
-    };
-    if (host.dataset.listRoot === '/shorts/' && Number(host.dataset.shortsStart) === 1)
-      pages.set(1, Promise.resolve(initialPage));
-    let disposeFeed = mountShortsFeed(visit);
+    const pageKey = (number, revision) => revision + ':' + number;
+    if (host.dataset.listRoot === root && Number(host.dataset[startKey]) === 1) {
+      const firstCards = new Map(
+        [...results.querySelectorAll(itemSelector)].map((card) => [
+          itemId(card),
+          card.cloneNode(true),
+        ]),
+      );
+      pages.set(pageKey(1, host.dataset[revisionKey]), Promise.resolve(firstCards));
+    }
+    let disposeFeed = mountList();
 
     const fetchLocal = async (path, options) => {
       const signal =
         typeof AbortSignal.any === 'function' && typeof AbortSignal.timeout === 'function'
           ? AbortSignal.any([requests.signal, AbortSignal.timeout(12000)])
           : requests.signal;
-      const response = await fetch(path, {
-        ...options,
-        signal,
-      });
+      const response = await fetch(path, { ...options, signal });
       if (!response.ok || new URL(response.url).origin !== location.origin)
-        throw new Error('短记暂时无法加载，请重试。');
+        throw new Error(unavailable);
       return response;
     };
     const getCatalog = () => {
-      catalogRequest ??= fetchLocal('/shorts/catalog.json', { cache: 'no-cache' })
+      catalogRequest ??= fetchLocal(root + 'catalog.json', { cache: 'no-cache' })
         .then((response) => response.json())
         .then((catalog) => {
           if (
             !catalog.revision ||
             !Number.isInteger(catalog.batch) ||
             catalog.batch < 1 ||
-            !Array.isArray(catalog.notes)
+            !Array.isArray(catalog[catalogKey])
           )
-            throw new Error('短记筛选暂时无法加载，请重试。');
+            throw new Error(unavailable);
           return catalog;
         })
         .catch((error) => {
@@ -1846,52 +1938,47 @@ const bootCloudInkClient = () => {
         });
       return catalogRequest;
     };
-    const getPage = async (number, revision) => {
-      const path = number === 1 ? '/shorts/' : '/shorts/page/' + number + '/';
-      let pending = pages.get(number);
-      if (pending && (await pending).revision !== revision) pending = null;
-      if (!pending) {
-        pending = fetchLocal(path, {
+    const getPage = (number, revision) => {
+      const key = pageKey(number, revision);
+      if (!pages.has(key)) {
+        const path = number === 1 ? root : root + 'page/' + number + '/';
+        const pending = fetchLocal(path, {
           cache: 'no-cache',
           headers: { Accept: 'text/html', 'X-CloudInk-List-Revision': revision },
         })
           .then(async (response) => {
             const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
-            const layout = doc.querySelector('.shorts-layout');
-            if (layout?.dataset.shortsRevision !== revision) {
+            const layout = doc.querySelector(hostSelector);
+            if (layout?.dataset[revisionKey] !== revision) {
               catalogRequest = null;
-              throw new Error('短记刚刚更新，请再试一次筛选。');
+              throw new Error(changed);
             }
-            return {
-              revision,
-              cards: new Map(
-                [...layout.querySelectorAll('#shorts-feed > .short-card')].map((card) => [
-                  card.id,
-                  card,
-                ]),
-              ),
-            };
+            return new Map(
+              [...layout.querySelectorAll(itemSelector)].map((card) => [itemId(card), card]),
+            );
           })
           .catch((error) => {
-            if (pages.get(number) === pending) pages.delete(number);
+            pages.delete(key);
             throw error;
           });
-        pages.set(number, pending);
+        pages.set(key, pending);
       }
-      return pending;
+      return pages.get(key);
     };
-    const getBatch = async (catalog, items, page) => {
+    const getBatch = (catalog, items, page) => {
       const offset = (page - 1) * catalog.batch;
       return Promise.all(
-        items.slice(offset, offset + catalog.batch + 1).map(async ({ id, index }) => {
+        items.slice(offset, offset + catalog.batch + Number(shorts)).map(async ({ id, index }) => {
           const number = Math.floor(index / catalog.batch) + 1;
-          const card = (await getPage(number, catalog.revision)).cards.get(id)?.cloneNode(true);
-          if (!card) throw new Error('短记刚刚更新，请再试一次筛选。');
-          card.classList.remove('shorts-peek', 'shorts-expanding');
-          card.removeAttribute('aria-hidden');
-          delete card.dataset.shortsPeek;
-          for (const part of card.querySelectorAll(':scope > [inert]'))
-            part.removeAttribute('inert');
+          const card = (await getPage(number, catalog.revision)).get(id)?.cloneNode(true);
+          if (!card) throw new Error(changed);
+          if (shorts) {
+            card.classList.remove('shorts-peek', 'shorts-expanding');
+            card.removeAttribute('aria-hidden');
+            delete card.dataset.shortsPeek;
+            for (const part of card.querySelectorAll(':scope > [inert]'))
+              part.removeAttribute('inert');
+          }
           return card;
         }),
       );
@@ -1902,7 +1989,7 @@ const bootCloudInkClient = () => {
     };
     const setQuery = (ids) => {
       const url = new URL(location.href);
-      url.pathname = '/shorts/';
+      url.pathname = root;
       url.hash = '';
       url.searchParams.delete('author');
       for (const id of [...ids].sort()) url.searchParams.append('author', id);
@@ -1916,49 +2003,33 @@ const bootCloudInkClient = () => {
       syncSources();
       results.setAttribute('aria-busy', 'true');
       status.classList.add('reader-sr-only');
-      status.textContent = '正在筛选短记…';
+      status.textContent = `正在筛选${name}…`;
       try {
         const catalog = await getCatalog();
-        const items = catalog.notes
-          .map(([slug, date, authors], index) => ({ id: 'note:' + slug, date, authors, index }))
+        const items = catalog[catalogKey]
+          .map(([slug, date, authors], index) => ({
+            id: shorts ? 'note:' + slug : slug,
+            date,
+            authors,
+            index,
+          }))
           .filter((item) => !ids.size || item.authors.some((id) => ids.has(id)));
         const cards = await getBatch(catalog, items, 1);
         if (disposed || current !== version) return;
-        const days = Object.create(null);
-        for (const { id, date } of items) {
-          const day = date.slice(0, 10);
-          days[day] = { count: (days[day]?.count || 0) + 1, firstId: id };
-        }
         disposeFeed?.();
-        calendar.dataset.shortsCal = JSON.stringify(days);
-        const peek = cards[catalog.batch];
-        if (peek) {
-          peek.classList.add('shorts-peek');
-          peek.setAttribute('aria-hidden', 'true');
-          peek.dataset.shortsPeek = 'true';
-          for (const part of peek.children) part.setAttribute('inert', '');
-        }
-        results.innerHTML =
-          '<div id="shorts-feed" class="shorts-feed"></div><div class="shorts-expand-wrap" hidden><button type="button" class="plain-button shorts-expand-btn" id="shorts-expand-btn" aria-expanded="false" aria-controls="shorts-feed">展开更多</button></div><nav class="shorts-pagination" aria-label="短记分页" hidden><p id="shorts-list-status" class="shorts-status" role="status"></p></nav>';
-        const feed = results.querySelector('#shorts-feed');
-        feed.append(...cards);
-        if (!cards.length) {
-          const empty = document.createElement('p');
-          empty.className = 'shorts-empty';
-          empty.textContent = '没有匹配的短记。';
-          feed.append(empty);
-        }
-        delete host.dataset.shortsNextUrl;
-        host.dataset.listRoot = '/shorts/';
-        host.dataset.shortsRevision = [catalog.revision, ...[...ids].sort()].join(':');
-        host.dataset.shortsStart = '1';
-        host.dataset.shortsEnd = String(Math.min(items.length, catalog.batch));
-        host.dataset.shortsTotal = String(items.length);
-        host.dataset.shortsBatch = String(catalog.batch);
-        host.querySelector('.shorts-count').textContent = '共 ' + items.length + ' 条';
+        if (shorts) replaceShortsResults(host, results, calendar, items, cards, catalog.batch);
+        else replacePostResults(host, results, items, cards, catalog.batch, ids.size > 0);
+        host.dataset.listRoot = root;
+        host.dataset[revisionKey] = [catalog.revision, ...[...ids].sort()].join(':');
+        host.dataset[startKey] = '1';
+        host.dataset[endKey] = String(Math.min(items.length, catalog.batch));
+        host.dataset[totalKey] = String(items.length);
+        host.dataset[batchKey] = String(catalog.batch);
         displayed = ids;
         if (updateUrl) setQuery(ids);
-        disposeFeed = mountShortsFeed(visit, (page) => getBatch(catalog, items, page));
+        disposeFeed = mountList(
+          shorts || ids.size ? (page) => getBatch(catalog, items, page) : undefined,
+        );
         if (focusId) controls.get(focusId)?.focus({ preventScroll: true });
         void window.CloudInkReader?.activate();
         if (!reducedMotion.matches)
@@ -1967,25 +2038,26 @@ const bootCloudInkClient = () => {
               { opacity: 0.8, transform: 'translateY(3px)' },
               { opacity: 1, transform: 'none' },
             ],
-            {
-              duration: 170,
-              easing: 'ease-out',
-            },
+            { duration: 170, easing: 'ease-out' },
           );
-        status.textContent = '共 ' + items.length + ' 条短记。';
+        status.textContent = `共 ${items.length} ${unit}${name}。`;
       } catch (error) {
         if (disposed || current !== version) return;
         selected = new Set(displayed);
         syncSources();
         status.classList.remove('reader-sr-only');
-        status.textContent = error instanceof Error ? error.message : '短记暂时无法加载，请重试。';
+        status.textContent = error instanceof Error ? error.message : unavailable;
       } finally {
         if (!disposed && current === version) results.removeAttribute('aria-busy');
       }
     }
     const onSourceClick = (event) => {
-      const control = event.target.closest?.('[data-shorts-source]');
-      const id = control?.dataset.shortsSource;
+      const control = event.target.closest?.(`[${authorAttr}]`);
+      let id = control?.getAttribute(authorAttr);
+      if (!id && !shorts) {
+        const byline = event.target.closest?.('.post-index-list a.author-tag');
+        id = /^\/post\/author\/([0-9a-f]{32})\/$/.exec(byline?.pathname || '')?.[1];
+      }
       if (
         !controls.has(id) ||
         event.button !== 0 ||
@@ -2901,8 +2973,8 @@ const bootCloudInkClient = () => {
     if (!swupContainer) return;
 
     syncReaderNavigation();
-    mountPostList();
-    mountShortsSources(visit);
+    mountAuthorFilters(visit, 'post');
+    mountAuthorFilters(visit, 'shorts');
     syncSiteAppearance(swupContainer);
     mountHomeCards(swupContainer);
 

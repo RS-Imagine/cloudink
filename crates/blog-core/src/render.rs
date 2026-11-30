@@ -553,35 +553,33 @@ pub fn render_index(config: &SiteConfig, posts: &[Post], css_hash: &str) -> Stri
     render_index_with_shorts(config, posts, &[], css_hash)
 }
 
-fn author_filters(
-    section: &str,
-    label: &str,
-    counts: &BTreeMap<&str, usize>,
-    selected: Option<&str>,
-) -> String {
+fn author_filters(section: &str, counts: &BTreeMap<&str, usize>, selected: Option<&str>) -> String {
     if counts.is_empty() {
         return String::new();
     }
-    let link = |href: &str, text: &str, active| {
-        let current = if active {
-            r#" aria-current="page""#
-        } else {
-            ""
-        };
-        format!(
-            r#"<a class="author-tag" href="{href}"{current}>{}</a>"#,
-            escape_html(text)
-        )
+    let (label, author_attr) = if section == "post" {
+        ("作者", "data-post-author")
+    } else {
+        ("来自于", "data-shorts-source")
     };
-    let mut links = link(&format!("/{section}/"), "全部", selected.is_none());
-    for &author in counts.keys() {
-        links.push_str(&link(
-            &author_list_url(section, author),
-            author,
-            selected == Some(author),
-        ));
-    }
-    format!(r#"<nav class="author-filters" aria-label="{label}"><span>{label}</span>{links}</nav>"#)
+    let links = counts
+        .keys()
+        .map(|&author| {
+            let id = author_id(author);
+            let (href, current) = if selected == Some(author) {
+                (format!("/{section}/"), r#" aria-current="page""#)
+            } else {
+                (author_list_url(section, author), "")
+            };
+            format!(
+                r#"<a class="author-tag" href="{href}" {author_attr}="{id}"{current}>{}</a>"#,
+                escape_html(author)
+            )
+        })
+        .collect::<String>();
+    format!(
+        r#"<nav data-{section}-filter class="author-filters" aria-label="{label}"><span>{label}</span>{links}</nav><p class="{section}-filter-status reader-sr-only" role="status"></p>"#
+    )
 }
 
 fn author_tag(section: &str, author: &str, linked: bool, extra_class: &str) -> String {
@@ -601,34 +599,47 @@ fn author_tags(section: &str, authors: Vec<&str>, counts: &BTreeMap<&str, usize>
         .collect()
 }
 
-fn shorts_sources(counts: &BTreeMap<&str, usize>, selected: Option<&str>) -> String {
-    if counts.is_empty() {
-        return String::new();
-    }
-    let close = icon("close");
-    let links = counts
-        .keys()
-        .map(|&author| {
-            let id = author_id(author);
-            let current = if selected == Some(author) {
-                r#" aria-current="page""#
-            } else {
-                ""
-            };
-            let href = if selected == Some(author) {
-                "/shorts/".to_owned()
-            } else {
-                author_list_url("shorts", author)
-            };
-            format!(
-                r#"<a class="author-tag" href="{href}" data-shorts-source="{id}"{current}>{}{close}</a>"#,
-                escape_html(author)
-            )
-        })
-        .collect::<String>();
-    format!(
-        r#"<nav data-shorts-filter class="author-filters" aria-label="来自于"><span>来自于</span>{links}</nav><p class="shorts-filter-status reader-sr-only" role="status"></p>"#
+fn sorted_posts(posts: &[Post]) -> Vec<&Post> {
+    let mut visible: Vec<_> = posts.iter().filter(|post| !post.draft()).collect();
+    visible.sort_by(|a, b| b.date().cmp(a.date()).then_with(|| b.slug().cmp(a.slug())));
+    visible
+}
+
+fn posts_revision(config: &SiteConfig, visible: &[&Post]) -> String {
+    crate::content_hash(
+        &serde_json::to_string(
+            &visible
+                .iter()
+                .map(|p| {
+                    (
+                        p.slug(),
+                        p.title(),
+                        p.date(),
+                        word_count(p),
+                        p.authors(config),
+                    )
+                })
+                .collect::<Vec<_>>(),
+        )
+        .expect("article metadata is serializable"),
     )
+}
+
+pub(crate) fn posts_catalog(config: &SiteConfig, posts: &[Post]) -> String {
+    let visible = sorted_posts(posts);
+    let entries: Vec<_> = visible
+        .iter()
+        .map(|post| {
+            let authors: Vec<_> = post.authors(config).into_iter().map(author_id).collect();
+            (post.slug(), post.date(), authors)
+        })
+        .collect();
+    serde_json::json!({
+        "revision": posts_revision(config, &visible),
+        "batch": POSTS_PER_PAGE,
+        "posts": entries,
+    })
+    .to_string()
 }
 
 /// The first article batch; subsequent batches also work as ordinary HTML pages.
@@ -652,7 +663,7 @@ pub(crate) fn render_posts_by_author(
     page_number: usize,
     selected: Option<&str>,
 ) -> String {
-    let mut visible: Vec<_> = posts.iter().filter(|post| !post.draft()).collect();
+    let mut visible = sorted_posts(posts);
     let counts = author_counts(
         visible.iter().flat_map(|post| post.authors(config)),
         &config.author,
@@ -662,24 +673,7 @@ pub(crate) fn render_posts_by_author(
     if let Some(author) = selected {
         visible.retain(|post| post.authors(config).contains(&author));
     }
-    visible.sort_by(|a, b| b.date().cmp(a.date()).then_with(|| b.slug().cmp(a.slug())));
-    let revision = crate::content_hash(
-        &serde_json::to_string(
-            &visible
-                .iter()
-                .map(|p| {
-                    (
-                        p.slug(),
-                        p.title(),
-                        p.date(),
-                        word_count(p),
-                        p.authors(config),
-                    )
-                })
-                .collect::<Vec<_>>(),
-        )
-        .expect("article metadata is serializable"),
-    );
+    let revision = posts_revision(config, &visible);
     let page_number = page_number.max(1);
     let start = (page_number - 1)
         .saturating_mul(POSTS_PER_PAGE)
@@ -688,7 +682,7 @@ pub(crate) fn render_posts_by_author(
     let mut items = String::new();
     for post in &visible[start..end] {
         items.push_str(&format!(
-            r#"<li><article class="post-card blog-post"><div class="post-copy"><h2><a href="/posts/{slug}/">{title}</a></h2><div class="story-meta"><time datetime="{date}">{date}</time><span>全文 {words} 字</span>{tag}</div></div></article></li>"#,
+            r#"<li data-post-slug="{slug}"><article class="post-card blog-post"><div class="post-copy"><h2><a href="/posts/{slug}/">{title}</a></h2><div class="story-meta"><time datetime="{date}">{date}</time><span>全文 {words} 字</span>{tag}</div></div></article></li>"#,
             slug = escape_html(post.slug()),
             title = display_title(post.title()),
             date = escape_html(post.date()),
@@ -701,7 +695,7 @@ pub(crate) fn render_posts_by_author(
     } else {
         let previous = if page_number > 1 {
             format!(
-                r#"<a class="plain-button" href="{href}">{back}上一页</a>"#,
+                r#"<a class="plain-button" href="{href}" rel="prev">{back}上一页</a>"#,
                 href = list_page_url(&list_root, page_number - 1),
                 back = icon("arrow-left")
             )
@@ -723,10 +717,11 @@ pub(crate) fn render_posts_by_author(
         )
     };
     let body = format!(
-        r#"<section class="panel blog-feed post-index" aria-labelledby="post-index-heading" data-list-root="{list_root}" data-post-revision="{revision}" data-post-start="{start}" data-post-end="{end}" data-post-total="{count}"><header class="blog-section-heading"><h1 id="post-index-heading">文章</h1><p class="post-index-count">共 {count} 篇</p></header>{filters}{contents}</section>"#,
+        r#"<section class="panel blog-feed post-index" aria-labelledby="post-index-heading" data-list-root="{list_root}" data-post-revision="{revision}" data-post-start="{start}" data-post-end="{end}" data-post-total="{count}" data-post-batch="{batch}"><header class="blog-section-heading"><h1 id="post-index-heading">文章</h1><p class="post-index-count">共 {count} 篇</p></header>{filters}<div class="post-index-results">{contents}</div></section>"#,
         count = visible.len(),
         start = start + 1,
-        filters = author_filters("post", "作者", &counts, selected),
+        batch = POSTS_PER_PAGE,
+        filters = author_filters("post", &counts, selected),
     );
     let title = selected.map_or_else(|| "文章".into(), |author| format!("文章 · {author}"));
     page(
@@ -1024,7 +1019,7 @@ pub(crate) fn render_shorts_by_author(
         r#"<div class="shorts-layout" data-list-root="{list_root}" data-shorts-revision="{revision}" data-shorts-start="{first}" data-shorts-end="{full_end}" data-shorts-total="{total}" data-shorts-batch="{batch}"><header class="blog-section-heading shorts-heading"><h1 id="shorts-title">短记</h1>{count_markup}</header>{filters}<div class="shorts-results">{contents}</div></div>"#,
         first = if total > 0 { start + 1 } else { 0 },
         batch = SHORTS_PER_PAGE,
-        filters = shorts_sources(&counts, selected),
+        filters = author_filters("shorts", &counts, selected),
     );
     let context = format!(
         "{}{}",

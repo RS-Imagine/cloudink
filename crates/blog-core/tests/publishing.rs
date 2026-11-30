@@ -349,6 +349,7 @@ fn author_pages_use_published_bylines_and_keep_filtered_pagination() {
     let shorts_second = format!("{filtered}page/2/index.html");
     let post_second = format!("post/author/{id}/page/2/index.html");
     for path in [
+        "post/catalog.json",
         "shorts/index.html",
         &shorts_first,
         &shorts_second,
@@ -374,9 +375,9 @@ fn author_pages_use_published_bylines_and_keep_filtered_pagination() {
     assert!(article.contains(r#"<meta name="author" content="合作者 &amp; &lt;友人&gt;">"#));
     assert!(article.contains(&format!("href=\"/post/author/{id}/\"")));
 
-    release["render_paths"] = serde_json::json!([shorts_second, post_second]);
+    release["render_paths"] = serde_json::json!([shorts_second, post_second, "post/catalog.json"]);
     let selected = blog_core::bundle::render_release(&release.to_string()).unwrap();
-    assert_eq!(selected.len(), 2);
+    assert_eq!(selected.len(), 3);
     for (path, html) in selected {
         assert_eq!(html, files[&path]);
     }
@@ -392,7 +393,7 @@ fn author_pages_use_published_bylines_and_keep_filtered_pagination() {
 }
 
 #[test]
-fn shared_bylines_and_the_public_short_catalog_only_describe_published_notes() {
+fn shared_bylines_and_public_author_catalogs_only_describe_published_content() {
     let release = serde_json::json!({
         "schema_version": 1,
         "id": "coauthors",
@@ -402,7 +403,8 @@ fn shared_bylines_and_the_public_short_catalog_only_describe_published_notes() {
             "authorAvatars": {"林舟": "uploads/lin.webp", "许禾": "uploads/xu.png"}
         },
         "markdown_posts": {
-            "article": "+++\ntitle = '合写文章'\nslug = 'article'\ndate = '2026-11-30'\nauthors = ['林舟', '许禾']\n+++\n\n共同写作"
+            "article": "+++\ntitle = '合写文章'\nslug = 'article'\ndate = '2026-11-30'\nauthors = ['林舟', '许禾']\n+++\n\n共同写作",
+            "private-post": "+++\ntitle = '未发布文章'\nslug = 'private-post'\ndate = '2026-12-01'\nauthor = '未发布'\ndraft = true\n+++\n\n私有文章"
         },
         "markdown_shorts": {
             "shared": "+++\nslug = 'shared'\ndate = '2026-11-30 12:00'\nauthors = [' 林舟 ', '许禾', '林舟']\n+++\n\n共同撰写的短记正文",
@@ -431,6 +433,20 @@ fn shared_bylines_and_the_public_short_catalog_only_describe_published_notes() {
     assert!(!shorts.contains(">全部</a>"));
     assert!(shorts.contains("/images/uploads/lin.webp"));
     assert!(shorts.contains("/images/uploads/xu.png"));
+    let posts_catalog: serde_json::Value =
+        serde_json::from_str(&files["post/catalog.json"]).unwrap();
+    assert_eq!(
+        posts_catalog["posts"],
+        serde_json::json!([["article", "2026-11-30", [&ids[0], &ids[1]]]])
+    );
+    assert!(!files["post/catalog.json"].contains("共同写作"));
+    let posts = &files["post/index.html"];
+    assert!(posts.contains(&format!(
+        "data-post-revision=\"{}\"",
+        posts_catalog["revision"].as_str().unwrap()
+    )));
+    assert!(posts.contains("data-post-filter"));
+    assert!(!posts.contains(">全部</a>"));
     for id in &ids[..2] {
         let short_path = format!("shorts/author/{id}/index.html");
         assert_eq!(files[&short_path].matches(r#"id="note:shared""#).count(), 1);

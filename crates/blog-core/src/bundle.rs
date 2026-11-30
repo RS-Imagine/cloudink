@@ -41,6 +41,7 @@ pub fn render_release(input: &str) -> Result<BTreeMap<String, String>> {
                     path.as_str(),
                     "index.html"
                         | "post/index.html"
+                        | "post/catalog.json"
                         | "archive/index.html"
                         | "shorts/index.html"
                         | "shorts/catalog.json"
@@ -74,6 +75,7 @@ pub fn render_release(input: &str) -> Result<BTreeMap<String, String>> {
     }
     let aggregates = wants("index.html")
         || wants("post/index.html")
+        || wants("post/catalog.json")
         || paths.as_ref().is_some_and(|paths| {
             paths
                 .iter()
@@ -174,6 +176,12 @@ pub fn render_release(input: &str) -> Result<BTreeMap<String, String>> {
         files.insert(
             "post/index.html".into(),
             render::render_posts(&release.site, &posts, &css_hash),
+        );
+    }
+    if wants("post/catalog.json") {
+        files.insert(
+            "post/catalog.json".into(),
+            render::posts_catalog(&release.site, &posts),
         );
     }
     for number in 2..=post_pages {

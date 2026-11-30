@@ -595,6 +595,7 @@ export function configureShorts({
   return {
     show,
     confirmDiscard,
+    setAuthors: shortAuthors.setOptions,
     reset() {
       hasLoaded = false;
       shorts = [];

@@ -3,7 +3,7 @@ import '../../assets/motion.js';
 import '../../assets/mobile.js';
 import { mountStudioShell } from './shell.js';
 import { feedback, confirmAction, mountEditorPanes } from './workflows.js';
-import { authorsOf, authorInput } from './author-input.js';
+import { authorsOf, authorInput, fillAuthorOptions } from './author-input.js';
 
 const motion = window.CloudInkMotion;
 motion.mount();
@@ -35,6 +35,7 @@ async function imageUploadForm(file, options) {
   return prepareImageUploadForm(file, options || { compact: !keepOriginal.checked });
 }
 const fields = ['title', 'description', 'date', 'slug', 'body'];
+const knownAuthors = new Set();
 const postAuthors = authorInput('post-author', changed);
 const titleField = $('title');
 const descriptionField = $('description');
@@ -457,7 +458,8 @@ async function requestApi(path, options = {}) {
 }
 function showLogin({ focus = false } = {}) {
   pendingWorkspace = null;
-  $('content-authors').replaceChildren();
+  knownAuthors.clear();
+  syncAuthorOptions();
   loadAuthorAvatars(null);
   shell.close();
   $('studio-skip').hidden = true;
@@ -554,6 +556,7 @@ async function signedIn(session, { focus = false, afterReady = null } = {}) {
   $('app-view').hidden = false;
   $('studio-skip').hidden = false;
   view('home', { focus: false });
+  void loadShortAuthorNames().catch(() => {});
   if (focus) $('workspace').focus({ preventScroll: true });
   return true;
 }
@@ -669,19 +672,31 @@ $('publish-welcome').addEventListener('click', () =>
 function badge(post) {
   return post.published ? (post.changed ? '有未发布修改' : '已发布') : '草稿';
 }
+function syncAuthorOptions() {
+  const names = [...knownAuthors].sort((left, right) => left.localeCompare(right, 'zh-CN'));
+  postAuthors.setOptions(names);
+  shortTools?.setAuthors(names);
+  fillAuthorOptions(avatarAuthorSelect, names);
+  if (pendingAvatarUpload) avatarAuthorSelect.disabled = true;
+}
+
 function rememberAuthors(authors) {
-  const list = $('content-authors');
-  const known = new Set([...list.options].map((option) => option.value));
+  const before = knownAuthors.size;
   for (const author of authors) {
-    if (!author || known.has(author)) continue;
-    list.append(new Option(author, author));
-    known.add(author);
+    if (author) knownAuthors.add(author);
   }
+  if (knownAuthors.size !== before) syncAuthorOptions();
 }
 function loadShortAuthorNames() {
-  return api('/api/shorts?limit=1').then((data) => rememberAuthors(data.authors || []));
+  const session = csrf;
+  return api('/api/shorts?limit=1').then((data) => {
+    if (session === csrf) rememberAuthors(data.authors || []);
+  });
 }
-$('post-author').addEventListener('focus', () => void loadShortAuthorNames().catch(() => {}));
+$('post-author-select').addEventListener(
+  'focus',
+  () => void loadShortAuthorNames().catch(() => {}),
+);
 function renderLists() {
   rememberAuthors(posts.flatMap(authorsOf));
   const hasPosts = (postCounts?.total ?? posts.length) > 0;
@@ -1478,6 +1493,7 @@ function loadShortTools() {
         startPublish,
         rememberAuthors,
       });
+      syncAuthorOptions();
       return shortTools;
     })
     .catch(() => {
@@ -1577,11 +1593,16 @@ $('import-files').addEventListener('change', async (event) => {
   }
 });
 const avatarAuthor = $('avatar-author');
+const avatarAuthorSelect = $('avatar-author-select');
 let authorAvatars = new Map();
 let pendingAvatarUpload = null;
 
+function avatarAuthorName() {
+  return avatarAuthor.value.trim() || avatarAuthorSelect.value;
+}
+
 function renderAuthorAvatar() {
-  const name = avatarAuthor.value.trim();
+  const name = avatarAuthorName();
   const key = authorAvatars.get(name);
   const preview = $('author-avatar-preview');
   preview.textContent = Array.from(name)[0] || '';
@@ -1595,28 +1616,41 @@ function renderAuthorAvatar() {
   $('upload-author-avatar').disabled = !name || Boolean(pendingAvatarUpload);
   $('remove-author-avatar').disabled = !key || Boolean(pendingAvatarUpload);
   avatarAuthor.readOnly = Boolean(pendingAvatarUpload);
+  avatarAuthorSelect.disabled =
+    avatarAuthorSelect.options.length < 2 || Boolean(pendingAvatarUpload);
 }
 
 function loadAuthorAvatars(settings) {
   authorAvatars = new Map(Object.entries(settings?.authorAvatars || {}));
-  avatarAuthor.value = settings?.author?.trim() || '';
-  rememberAuthors([avatarAuthor.value, ...authorAvatars.keys()]);
+  const name = settings?.author?.trim() || '';
+  avatarAuthor.value = '';
+  rememberAuthors([name, ...authorAvatars.keys()]);
+  avatarAuthorSelect.value = name;
   $('author-avatar-status').hidden = true;
   renderAuthorAvatar();
 }
 
-avatarAuthor.addEventListener('input', renderAuthorAvatar);
-avatarAuthor.addEventListener('focus', () => void loadShortAuthorNames().catch(() => {}));
+avatarAuthor.addEventListener('input', () => {
+  avatarAuthorSelect.value = '';
+  $('author-avatar-status').hidden = true;
+  renderAuthorAvatar();
+});
+avatarAuthorSelect.addEventListener('change', () => {
+  avatarAuthor.value = '';
+  $('author-avatar-status').hidden = true;
+  renderAuthorAvatar();
+});
+avatarAuthorSelect.addEventListener('focus', () => void loadShortAuthorNames().catch(() => {}));
 $('upload-author-avatar').addEventListener('click', () => $('author-avatar-file').click());
 $('remove-author-avatar').addEventListener('click', () => {
-  authorAvatars.delete(avatarAuthor.value.trim());
+  authorAvatars.delete(avatarAuthorName());
   renderAuthorAvatar();
   feedback('author-avatar-status', '头像将随网站信息发布后移除。', 'pending');
 });
 $('author-avatar-file').addEventListener('change', async (event) => {
   const file = event.target.files[0];
   event.target.value = '';
-  const name = avatarAuthor.value.trim();
+  const name = avatarAuthorName();
   if (!file || !name || pendingAvatarUpload) return;
   const avatars = authorAvatars;
   feedback('author-avatar-status', '正在上传头像…', 'pending');
@@ -1626,6 +1660,8 @@ $('author-avatar-file').addEventListener('change', async (event) => {
     if (avatars !== authorAvatars) return;
     avatars.set(name, key);
     rememberAuthors([name]);
+    avatarAuthor.value = '';
+    avatarAuthorSelect.value = name;
     feedback('author-avatar-status', '头像已选好，发布网站信息后生效。', 'success');
   })();
   pendingAvatarUpload = upload;
