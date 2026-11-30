@@ -1249,7 +1249,7 @@
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
-.reader-shell .story-meta :is(time, span:not(:first-child)) {
+.reader-shell .story-meta :is(time, span:not(:first-child, .author-tag)) {
   white-space: nowrap;
 }
 .reader-shell :is(.story-meta, .author-head, .reader-welcome) {
@@ -1364,15 +1364,103 @@
 .reader-shell .archive-group a {
   overflow-wrap: anywhere;
 }
+.reader-shell .author-filters,
+.reader-shell .short-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+.reader-shell .author-filters {
+  margin-block: 16px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.reader-shell .author-tag {
+  display: inline-block;
+  max-inline-size: 100%;
+  padding: 2px 9px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.reader-shell a.author-tag:is(:hover, :focus-visible, [aria-current='page']) {
+  border-color: var(--ci-primary);
+  background: var(--ci-hover);
+  color: var(--ci-primary);
+}
+.reader-shell .author-filters a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+}
+.reader-shell .shorts-layout > .author-filters {
+  gap: 2px 14px;
+  margin-block: 6px 0;
+}
+.reader-shell .shorts-layout > .author-filters > .author-tag {
+  justify-content: center;
+  min-inline-size: 36px;
+  padding-inline: 4px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  font-size: 13px;
+}
+.reader-shell .shorts-layout > .author-filters > [aria-current='page'] {
+  box-shadow: inset 0 -2px var(--ci-primary);
+  font-weight: 600;
+}
+@media (max-width: 767px) {
+  .reader-shell .author-filters a {
+    min-height: 44px;
+  }
+  .reader-shell a.short-byline {
+    min-block-size: 44px;
+  }
+}
 .reader-shell .shorts-feed {
   display: grid;
   gap: 20px;
   margin-top: 24px;
 }
+.reader-shell .shorts-layout > .author-filters + .shorts-feed {
+  margin-block-start: 8px;
+}
 .reader-shell .short-card {
   padding: 20px 0;
   border-bottom: 1px solid var(--line);
   scroll-margin-block-start: var(--ci-space-4);
+}
+.reader-shell .short-card > .short-meta {
+  justify-content: space-between;
+  gap: 4px 16px;
+}
+.reader-shell .short-byline {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  color: var(--ci-text);
+  font-family: var(--ci-font-ui);
+  font-size: 14px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.reader-shell .short-byline-avatar {
+  inline-size: 28px;
+  block-size: 28px;
+  border-radius: 9px;
+  font-size: 13px;
+}
+.reader-shell a.short-byline:is(:hover, :focus-visible) .short-byline-name {
+  color: var(--ci-primary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 .reader-shell .short-card:is(:target, :focus) .short-time {
   color: var(--ci-primary);
@@ -1381,6 +1469,8 @@
 .reader-shell .short-time {
   font-size: 12px;
   color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 .reader-shell .short-body {
   font-size: 16px;
@@ -1420,7 +1510,7 @@
 .reader-shell .short-card.shorts-peek:hover .short-time {
   color: var(--ci-primary);
 }
-.reader-shell .short-card.shorts-peek .short-body {
+.reader-shell .short-card.shorts-peek :is(.short-meta, .short-body) {
   pointer-events: none;
   user-select: none;
 }

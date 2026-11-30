@@ -541,6 +541,9 @@ fn public_path(path: &str) -> JsResult<Option<String>> {
             return Ok(Some(format!("{}/index.html", &section[1..])));
         }
     }
+    if let Some(file) = crate::authors::author_page_file(path) {
+        return Ok(Some(file));
+    }
     if let Some(number) = capture(&POST_PAGE, path).filter(|number| number != "1") {
         return Ok(Some(format!("post/page/{number}/index.html")));
     }

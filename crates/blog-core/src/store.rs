@@ -71,8 +71,9 @@ pub fn load_post_file(path: impl AsRef<Path>) -> Result<Post> {
 /// Parses an original Markdown document without filesystem access.
 pub fn parse_post(raw: &str) -> Result<Post> {
     let (front_matter_src, body_markdown) = split_front_matter(raw)?;
-    let front_matter: FrontMatter =
+    let mut front_matter: FrontMatter =
         toml::from_str(&front_matter_src).context("parse post front matter")?;
+    normalize_byline(&mut front_matter.author)?;
     validate_slug(&front_matter.slug)?;
     let body_html = markdown_to_html(&body_markdown);
     let body_plain_text = markdown_to_plain_text(&body_markdown);
@@ -123,19 +124,24 @@ pub fn parse_page(raw: &str) -> Result<Page> {
 // Persistence
 // ---------------------------------------------------------------------------
 
+fn normalize_byline(author: &mut Option<String>) -> Result<()> {
+    *author = crate::authors::normalize_author(author.as_deref().unwrap_or_default())
+        .map_err(anyhow::Error::msg)?
+        .map(str::to_owned);
+    Ok(())
+}
+
 /// Serialises `draft` to disk as a `.md` file under `content_root/posts/`.
-///
-/// The function takes a shared reference so callers can keep using `draft`
-/// afterwards; the previous clone-per-field pattern is eliminated because
-/// `PostDraft` now embeds `FrontMatter` directly.
 pub fn save_post(content_root: impl AsRef<Path>, draft: &PostDraft) -> Result<PathBuf> {
     validate_slug(&draft.front_matter.slug)?;
+    let mut front_matter = draft.front_matter.clone();
+    normalize_byline(&mut front_matter.author)?;
     let content_root = content_root.as_ref();
     let posts_dir = content_root.join("posts");
     fs::create_dir_all(&posts_dir)?;
 
     let file_path = posts_dir.join(format!("{}.md", draft.front_matter.slug));
-    let serialized = toml::to_string_pretty(&draft.front_matter)?;
+    let serialized = toml::to_string_pretty(&front_matter)?;
     let file_content = format!(
         "+++\n{}\n+++\n\n{}\n",
         serialized.trim(),
@@ -208,8 +214,9 @@ pub fn load_short_file(path: impl AsRef<Path>) -> Result<Short> {
 /// Parses an original Markdown document without filesystem access.
 pub fn parse_short(raw: &str) -> Result<Short> {
     let (front_matter_src, body_markdown) = split_front_matter(raw)?;
-    let front_matter: ShortFrontMatter =
+    let mut front_matter: ShortFrontMatter =
         toml::from_str(&front_matter_src).context("parse short front matter")?;
+    normalize_byline(&mut front_matter.author)?;
     validate_slug(&front_matter.slug)?;
     validate_short_datetime(&front_matter.date)?;
     let body_html = markdown_to_html(&body_markdown);
@@ -231,12 +238,14 @@ pub fn parse_short(raw: &str) -> Result<Short> {
 pub fn save_short(content_root: impl AsRef<Path>, draft: &ShortDraft) -> Result<PathBuf> {
     validate_slug(&draft.front_matter.slug)?;
     validate_short_datetime(&draft.front_matter.date)?;
+    let mut front_matter = draft.front_matter.clone();
+    normalize_byline(&mut front_matter.author)?;
     let content_root = content_root.as_ref();
     let shorts_dir = content_root.join("shorts");
     fs::create_dir_all(&shorts_dir)?;
 
     let file_path = shorts_dir.join(format!("{}.md", draft.front_matter.slug));
-    let serialized = toml::to_string_pretty(&draft.front_matter)?;
+    let serialized = toml::to_string_pretty(&front_matter)?;
     let file_content = format!(
         "+++\n{}\n+++\n\n{}\n",
         serialized.trim(),

@@ -173,10 +173,11 @@ pub fn public_type(path: &str) -> &'static str {
                     .is_some_and(|first| matches!(first, b'1'..=b'9'))
                     && page.bytes().all(|digit| digit.is_ascii_digit())
             })
-    }) || path
-        .strip_prefix("posts/")
-        .and_then(|slug| slug.strip_suffix("/index.html"))
-        .is_some_and(valid_slug)
+    }) || crate::authors::author_page_file(&format!("/{path}")).is_some()
+        || path
+            .strip_prefix("posts/")
+            .and_then(|slug| slug.strip_suffix("/index.html"))
+            .is_some_and(valid_slug)
     {
         return "text/html; charset=utf-8";
     }

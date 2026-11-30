@@ -178,9 +178,14 @@ pub fn import_markdown(raw: &str, filename: &str, today: &str, slug: &str) -> Re
     if description.encode_utf16().count() > 2000 {
         bail!("摘要最多 2000 个字符。");
     }
+    let author = text(&table, "author")?.unwrap_or_default();
+    let author = crate::authors::normalize_author(&author)
+        .map_err(anyhow::Error::msg)?
+        .map(str::to_owned);
     Ok(PostDraft {
         front_matter: FrontMatter {
             title,
+            author,
             date: date(&published)?,
             updated,
             slug: slug.to_string(),

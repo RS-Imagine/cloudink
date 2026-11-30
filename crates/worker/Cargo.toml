@@ -11,6 +11,7 @@ crate-type = ["cdylib"]
 [workspace]
 
 [dependencies]
+blake3 = { version = "1", features = ["pure"] }
 chrono = { version = "0.4", default-features = false, features = ["alloc"] }
 crc32fast = "1"
 flate2 = "1"

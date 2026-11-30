@@ -1,5 +1,5 @@
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use futures_util::try_join;
 use worker::js_sys::{Array, JSON, JsString, Object};
@@ -69,6 +69,7 @@ pub async fn posts(
             ("slug", slug.clone().into()),
             ("date", property(&post, "date")),
             ("description", property(&post, "description")),
+            ("author", property(&post, "author")),
         ])?;
         let updated = property(&post, "updated");
         if updated.is_truthy() {
@@ -97,6 +98,7 @@ pub async fn posts(
                 ("slug", slug.clone().into()),
                 ("title", value_or(property(&meta, "title"), slug.into())),
                 ("date", value_or(property(&meta, "date"), "".into())),
+                ("author", property(&meta, "author")),
                 (
                     "description",
                     value_or(property(&meta, "description"), "".into()),
@@ -197,6 +199,7 @@ pub async fn posts(
         200,
         &[
             ("posts", page.into()),
+            ("authors", published_authors(&index).into()),
             ("counts", counts.into()),
             ("matching", matching.into()),
             ("cursor", next_cursor(snapshot, offset, limit, matching)?),
@@ -228,6 +231,7 @@ pub async fn shorts(url: &Url, storage: &R2Bucket) -> JsResult<Response> {
             object(&[
                 ("slug", slug.into()),
                 ("date", property(&short, "date")),
+                ("author", property(&short, "author")),
                 ("published", true.into()),
                 ("has_draft", false.into()),
                 ("snippet", property(&short, "snippet")),
@@ -262,6 +266,7 @@ pub async fn shorts(url: &Url, storage: &R2Bucket) -> JsResult<Response> {
             object(&[
                 ("slug", slug.into()),
                 ("date", date),
+                ("author", property(&meta, "author")),
                 ("published", (!released.is_undefined()).into()),
                 ("has_draft", true.into()),
                 ("etag", property(draft, "etag")),
@@ -292,10 +297,23 @@ pub async fn shorts(url: &Url, storage: &R2Bucket) -> JsResult<Response> {
         200,
         &[
             ("shorts", page.into()),
+            ("authors", published_authors(&index).into()),
             ("total", total.into()),
             ("cursor", next_cursor(snapshot, offset, limit, total)?),
         ],
     )
+}
+
+fn published_authors(index: &JsValue) -> Array {
+    let mut names = BTreeSet::new();
+    for kind in ["posts", "shorts"] {
+        names.extend(
+            entries(&property(index, kind))
+                .filter_map(|(_, entry)| property(&entry, "author").as_string())
+                .filter(|author| !author.is_empty()),
+        );
+    }
+    names.into_iter().map(JsValue::from).collect()
 }
 
 async fn published_pointer(storage: &R2Bucket) -> JsResult<JsValue> {

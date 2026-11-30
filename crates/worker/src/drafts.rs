@@ -332,6 +332,7 @@ pub async fn draft_summary(
             "title",
             title.unchecked_ref::<JsString>().slice(0, 120).into(),
         ),
+        ("author", draft_author(&front)),
         ("date", property(&front, "date")),
         (
             "description",
@@ -361,9 +362,11 @@ pub async fn short_summary(
     previous: &JsValue,
 ) -> JsResult<Object> {
     let body = property(draft, "body_markdown");
+    let front = property(draft, "front_matter");
     let summary = object(&[
         ("source_digest", source_digest(source).await?.into()),
-        ("date", property(&property(draft, "front_matter"), "date")),
+        ("date", property(&front, "date")),
+        ("author", draft_author(&front)),
         (
             "snippet",
             body.unchecked_ref::<JsString>()
@@ -376,4 +379,11 @@ pub async fn short_summary(
         reference_index::metadata(source, storage, &property(previous, "image_refs_hash")).await?;
     Object::assign(&summary, references.unchecked_ref());
     Ok(summary)
+}
+
+fn draft_author(front: &JsValue) -> JsValue {
+    property(front, "author")
+        .as_string()
+        .unwrap_or_default()
+        .into()
 }

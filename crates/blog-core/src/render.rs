@@ -1,3 +1,7 @@
+use std::collections::BTreeMap;
+
+use crate::authors::{author_counts, author_list_url, author_pages, list_page_url};
+pub use crate::authors::{POSTS_PER_PAGE, SHORTS_PER_PAGE};
 use crate::models::{Page, Post, Short, SiteConfig};
 use crate::utils::escape_html;
 
@@ -354,6 +358,14 @@ fn author_avatar(config: &SiteConfig, size: u32) -> String {
     }
 }
 
+fn byline_avatar(config: &SiteConfig, author: &str, size: u32) -> String {
+    if author == config.author.trim() {
+        author_avatar(config, size)
+    } else {
+        escape_html(&author.chars().next().unwrap_or(' ').to_string())
+    }
+}
+
 fn author_context(config: &SiteConfig, show_about_link: bool) -> String {
     let about = if show_about_link && config.about.as_deref().is_none_or(|s| !s.trim().is_empty()) {
         format!(
@@ -378,11 +390,18 @@ fn short_anchor_id(short: &Short) -> String {
 }
 
 fn home_context(config: &SiteConfig, shorts: &[Short]) -> String {
-    let entries = shorts.iter().filter(|s| !s.draft()).take(2).map(|short| {
+    let visible = shorts.iter().filter(|short| !short.draft());
+    let counts = author_counts(
+        visible.clone().map(|short| short.author(config)),
+        &config.author,
+    );
+    let entries = visible.take(2).map(|short| {
         let text = short.body_plain_text.trim();
         let excerpt: String = text.chars().take(100).collect();
-        format!(r#"<article class="blog-note"><time datetime="{date}">{date}</time><p><a href="/shorts/#{anchor}">{text}{more}</a></p></article>"#,
-            date = escape_html(short.date()), anchor = short_anchor_id(short), text = escape_html(&excerpt), more = if text.chars().count() > 100 { "…" } else { "" })
+        let author = short.author(config);
+        format!(r#"<article class="blog-note"><div class="short-meta"><time datetime="{date}">{date}</time>{tag}</div><p><a href="/shorts/#{anchor}">{text}{more}</a></p></article>"#,
+            date = escape_html(short.date()), anchor = short_anchor_id(short), text = escape_html(&excerpt), more = if text.chars().count() > 100 { "…" } else { "" },
+            tag = author_tag("shorts", author, counts.contains_key(author), ""))
     }).collect::<String>();
     format!(
         r#"{}<section class="panel blog-notes"><div class="blog-section-heading"><h2>短记</h2><a class="blog-text-link plain-button" href="/shorts/" aria-label="查看全部短记">全部短记 →</a></div>{}</section><a class="panel archive-shortcut" href="/archive/">{}<span>按月份浏览归档</span><span aria-hidden="true">→</span></a>"#,
@@ -428,6 +447,10 @@ pub fn render_index_with_shorts(
     css_hash: &str,
 ) -> String {
     let mut visible: Vec<_> = posts.iter().filter(|p| !p.draft()).collect();
+    let counts = author_counts(
+        visible.iter().map(|post| post.author(config)),
+        &config.author,
+    );
     visible.sort_by(|a, b| b.date().cmp(a.date()));
     let mut cards = String::new();
     for (index, post) in visible.iter().take(POSTS_PER_PAGE).enumerate() {
@@ -449,9 +472,10 @@ pub fn render_index_with_shorts(
                 slug = escape_html(post.slug())
             )
         };
+        let author = post.author(config);
         let meta = format!(
-            r#"<div class="story-meta"><span>{author}</span><time datetime="{date}">{date}</time><span>全文 {words} 字</span>{updated}</div>"#,
-            author = escape_html(&config.author),
+            r#"<div class="story-meta">{tag}<time datetime="{date}">{date}</time><span>全文 {words} 字</span>{updated}</div>"#,
+            tag = author_tag("post", author, counts.contains_key(author), ""),
             date = escape_html(post.date()),
             words = format_word_count(word_count(post)),
             updated = post
@@ -504,7 +528,7 @@ pub fn render_index_with_shorts(
         &config.title,
         &config.description,
         &config.title,
-        &config.description,
+        &config.author,
         &body,
         "",
         css_hash,
@@ -519,7 +543,46 @@ pub fn render_index(config: &SiteConfig, posts: &[Post], css_hash: &str) -> Stri
     render_index_with_shorts(config, posts, &[], css_hash)
 }
 
-pub const POSTS_PER_PAGE: usize = 10;
+fn author_filters(
+    section: &str,
+    label: &str,
+    counts: &BTreeMap<&str, usize>,
+    selected: Option<&str>,
+) -> String {
+    if counts.is_empty() {
+        return String::new();
+    }
+    let link = |href: &str, text: &str, active| {
+        let current = if active {
+            r#" aria-current="page""#
+        } else {
+            ""
+        };
+        format!(
+            r#"<a class="author-tag" href="{href}"{current}>{}</a>"#,
+            escape_html(text)
+        )
+    };
+    let mut links = link(&format!("/{section}/"), "全部", selected.is_none());
+    for &author in counts.keys() {
+        links.push_str(&link(
+            &author_list_url(section, author),
+            author,
+            selected == Some(author),
+        ));
+    }
+    format!(r#"<nav class="author-filters" aria-label="{label}"><span>{label}</span>{links}</nav>"#)
+}
+
+fn author_tag(section: &str, author: &str, linked: bool, extra_class: &str) -> String {
+    let label = escape_html(author);
+    if linked {
+        let href = author_list_url(section, author);
+        format!(r#"<a class="author-tag{extra_class}" href="{href}">{label}</a>"#)
+    } else {
+        format!(r#"<span class="author-tag{extra_class}">{label}</span>"#)
+    }
+}
 
 /// The first article batch; subsequent batches also work as ordinary HTML pages.
 pub fn render_posts(config: &SiteConfig, posts: &[Post], css_hash: &str) -> String {
@@ -532,13 +595,40 @@ pub fn render_posts_page(
     css_hash: &str,
     page_number: usize,
 ) -> String {
+    render_posts_by_author(config, posts, css_hash, page_number, None)
+}
+
+pub(crate) fn render_posts_by_author(
+    config: &SiteConfig,
+    posts: &[Post],
+    css_hash: &str,
+    page_number: usize,
+    selected: Option<&str>,
+) -> String {
     let mut visible: Vec<_> = posts.iter().filter(|post| !post.draft()).collect();
+    let counts = author_counts(
+        visible.iter().map(|post| post.author(config)),
+        &config.author,
+    );
+    let list_root =
+        selected.map_or_else(|| "/post/".to_owned(), |name| author_list_url("post", name));
+    if let Some(author) = selected {
+        visible.retain(|post| post.author(config) == author);
+    }
     visible.sort_by(|a, b| b.date().cmp(a.date()).then_with(|| b.slug().cmp(a.slug())));
     let revision = crate::content_hash(
         &serde_json::to_string(
             &visible
                 .iter()
-                .map(|p| (p.slug(), p.title(), p.date(), word_count(p)))
+                .map(|p| {
+                    (
+                        p.slug(),
+                        p.title(),
+                        p.date(),
+                        word_count(p),
+                        p.author(config),
+                    )
+                })
                 .collect::<Vec<_>>(),
         )
         .expect("article metadata is serializable"),
@@ -550,12 +640,14 @@ pub fn render_posts_page(
     let end = start.saturating_add(POSTS_PER_PAGE).min(visible.len());
     let mut items = String::new();
     for post in &visible[start..end] {
+        let author = post.author(config);
         items.push_str(&format!(
-            r#"<li><article class="post-card blog-post"><div class="post-copy"><h2><a href="/posts/{slug}/">{title}</a></h2><div class="story-meta"><time datetime="{date}">{date}</time><span>全文 {words} 字</span></div></div></article></li>"#,
+            r#"<li><article class="post-card blog-post"><div class="post-copy"><h2><a href="/posts/{slug}/">{title}</a></h2><div class="story-meta"><time datetime="{date}">{date}</time><span>全文 {words} 字</span>{tag}</div></div></article></li>"#,
             slug = escape_html(post.slug()),
             title = display_title(post.title()),
             date = escape_html(post.date()),
             words = format_word_count(word_count(post)),
+            tag = author_tag("post", author, counts.contains_key(author), ""),
         ));
     }
     let contents = if visible.is_empty() {
@@ -564,11 +656,7 @@ pub fn render_posts_page(
         let previous = if page_number > 1 {
             format!(
                 r#"<a class="plain-button" href="{href}">{back}上一页</a>"#,
-                href = if page_number == 2 {
-                    "/post/".into()
-                } else {
-                    format!("/post/page/{}/", page_number - 1)
-                },
+                href = list_page_url(&list_root, page_number - 1),
                 back = icon("arrow-left")
             )
         } else {
@@ -576,8 +664,8 @@ pub fn render_posts_page(
         };
         let next = if end < visible.len() {
             format!(
-                r#"<a class="plain-button" id="post-list-next" href="/post/page/{}/" data-no-swup>继续浏览</a>"#,
-                page_number + 1
+                r#"<a class="plain-button" id="post-list-next" href="{}" data-no-swup>继续浏览</a>"#,
+                list_page_url(&list_root, page_number + 1)
             )
         } else {
             String::new()
@@ -589,15 +677,17 @@ pub fn render_posts_page(
         )
     };
     let body = format!(
-        r#"<section class="panel blog-feed post-index" aria-labelledby="post-index-heading" data-post-revision="{revision}" data-post-start="{start}" data-post-end="{end}" data-post-total="{count}"><header class="blog-section-heading"><h1 id="post-index-heading">文章</h1><p class="post-index-count">共 {count} 篇</p></header>{contents}</section>"#,
+        r#"<section class="panel blog-feed post-index" aria-labelledby="post-index-heading" data-list-root="{list_root}" data-post-revision="{revision}" data-post-start="{start}" data-post-end="{end}" data-post-total="{count}"><header class="blog-section-heading"><h1 id="post-index-heading">文章</h1><p class="post-index-count">共 {count} 篇</p></header>{filters}{contents}</section>"#,
         count = visible.len(),
         start = start + 1,
+        filters = author_filters("post", "作者", &counts, selected),
     );
+    let title = selected.map_or_else(|| "文章".into(), |author| format!("文章 · {author}"));
     page(
-        &format!("文章 · {}", config.title),
+        &format!("{title} · {}", config.title),
         &config.description,
         &config.title,
-        &config.description,
+        &config.author,
         &body,
         "",
         css_hash,
@@ -651,7 +741,7 @@ pub fn render_archive(config: &SiteConfig, posts: &[Post], css_hash: &str) -> St
         "文章归档",
         &config.description,
         &config.title,
-        &config.description,
+        &config.author,
         &body,
         "",
         css_hash,
@@ -660,11 +750,6 @@ pub fn render_archive(config: &SiteConfig, posts: &[Post], css_hash: &str) -> St
         &author_context(config, true),
     )
 }
-
-/// Renders the shorts feed ("短记"): lightweight timestamped notes in a
-/// reverse-chronological stream, newest first. No titles, no excerpts —
-/// each card shows the minute-precision timestamp and the rendered body.
-pub const SHORTS_PER_PAGE: usize = 3;
 
 /// The first shorts batch (3 full + 1 peek when more exist); subsequent batches
 /// also work as ordinary HTML pages for search engines and JS-disabled browsers.
@@ -717,13 +802,74 @@ pub fn render_shorts_page(
     css_hash: &str,
     page_number: usize,
 ) -> String {
+    render_shorts_by_author(config, shorts, css_hash, page_number, None)
+}
+
+fn short_byline(config: &SiteConfig, author: &str, linked: bool) -> String {
+    if author.is_empty() {
+        return String::new();
+    }
+    let avatar = byline_avatar(config, author, 28);
+    let name = escape_html(author);
+    let byline = format!(
+        r#"<span class="author-avatar short-byline-avatar" aria-hidden="true">{avatar}</span><span class="short-byline-name">{name}</span>"#,
+    );
+    if linked {
+        let href = author_list_url("shorts", author);
+        format!(r#"<a class="short-byline" href="{href}">{byline}</a>"#)
+    } else {
+        format!(r#"<span class="short-byline">{byline}</span>"#)
+    }
+}
+
+fn short_card(
+    config: &SiteConfig,
+    short: &Short,
+    author: &str,
+    linked: bool,
+    peek: bool,
+) -> String {
+    let class = if peek { " shorts-peek" } else { "" };
+    let attributes = if peek {
+        r#" data-shorts-peek="true" aria-hidden="true""#
+    } else {
+        ""
+    };
+    let inert = if peek { " inert" } else { "" };
+    format!(
+        r#"<article class="short-card{class}" id="{anchor}" tabindex="-1"{attributes}><header class="short-meta"{inert}>{byline}<time class="short-time" datetime="{date}">{date}</time></header><div class="short-body"{inert}>{body}</div></article>"#,
+        anchor = short_anchor_id(short),
+        date = escape_html(short.date()),
+        byline = short_byline(config, author, linked),
+        body = short.body_html,
+    )
+}
+
+pub(crate) fn render_shorts_by_author(
+    config: &SiteConfig,
+    shorts: &[Short],
+    css_hash: &str,
+    page_number: usize,
+    selected: Option<&str>,
+) -> String {
     let mut visible: Vec<&Short> = shorts.iter().filter(|short| !short.draft()).collect();
+    let counts = author_counts(
+        visible.iter().map(|short| short.author(config)),
+        &config.author,
+    );
+    let list_root = selected.map_or_else(
+        || "/shorts/".to_owned(),
+        |name| author_list_url("shorts", name),
+    );
+    if let Some(author) = selected {
+        visible.retain(|short| short.author(config) == author);
+    }
     visible.sort_by(|a, b| b.date().cmp(a.date()).then_with(|| b.slug().cmp(a.slug())));
     let revision = crate::content_hash(
         &serde_json::to_string(
             &visible
                 .iter()
-                .map(|short| (short.slug(), short.date()))
+                .map(|short| (short.slug(), short.date(), short.author(config)))
                 .collect::<Vec<_>>(),
         )
         .expect("short metadata is serializable"),
@@ -734,21 +880,17 @@ pub fn render_shorts_page(
     let full_end = start.saturating_add(SHORTS_PER_PAGE).min(total);
     let has_peek = full_end < total;
     let mut items = String::new();
-    for short in &visible[start..full_end] {
-        items.push_str(&format!(
-            r#"<article class="short-card" id="{anchor}" tabindex="-1"><time class="short-time" datetime="{date}">{date}</time><div class="short-body">{body}</div></article>"#,
-            anchor = short_anchor_id(short),
-            date = escape_html(short.date()),
-            body = short.body_html,
-        ));
-    }
-    if has_peek {
-        let peek = visible[full_end];
-        items.push_str(&format!(
-            r#"<article class="short-card shorts-peek" id="{anchor}" tabindex="-1" data-shorts-peek="true" aria-hidden="true"><time class="short-time" datetime="{date}">{date}</time><div class="short-body" inert>{body}</div></article>"#,
-            anchor = short_anchor_id(peek),
-            date = escape_html(peek.date()),
-            body = peek.body_html,
+    for (offset, short) in visible[start..full_end + usize::from(has_peek)]
+        .iter()
+        .enumerate()
+    {
+        let author = short.author(config);
+        items.push_str(&short_card(
+            config,
+            short,
+            author,
+            counts.contains_key(author),
+            start + offset == full_end,
         ));
     }
     let contents = if visible.is_empty() {
@@ -757,11 +899,7 @@ pub fn render_shorts_page(
         let previous = if page_number > 1 {
             format!(
                 r#"<a class="plain-button shorts-page-link" href="{href}" rel="prev">{back}上一页</a>"#,
-                href = if page_number == 2 {
-                    "/shorts/".into()
-                } else {
-                    format!("/shorts/page/{}/", page_number - 1)
-                },
+                href = list_page_url(&list_root, page_number - 1),
                 back = icon("arrow-left")
             )
         } else {
@@ -769,8 +907,8 @@ pub fn render_shorts_page(
         };
         let next = if has_peek {
             format!(
-                r#"<a class="plain-button shorts-page-link" id="shorts-list-next" href="/shorts/page/{}/" rel="next" data-shorts-next-link="true" data-no-swup>下一页 →</a>"#,
-                page_number + 1
+                r#"<a class="plain-button shorts-page-link" id="shorts-list-next" href="{}" rel="next" data-shorts-next-link="true" data-no-swup>下一页 →</a>"#,
+                list_page_url(&list_root, page_number + 1)
             )
         } else {
             String::new()
@@ -794,17 +932,13 @@ pub fn render_shorts_page(
     };
     let mut extra_head = String::new();
     if page_number > 1 {
-        let prev_href = if page_number == 2 {
-            "/shorts/".to_string()
-        } else {
-            format!("/shorts/page/{}/", page_number - 1)
-        };
+        let prev_href = list_page_url(&list_root, page_number - 1);
         extra_head.push_str(&format!(r#"<link rel="prev" href="{prev_href}">"#));
     }
     if has_peek {
         extra_head.push_str(&format!(
-            r#"<link rel="next" href="/shorts/page/{}/">"#,
-            page_number + 1
+            r#"<link rel="next" href="{}">"#,
+            list_page_url(&list_root, page_number + 1)
         ));
     }
     let count_markup = if total > 0 {
@@ -813,20 +947,22 @@ pub fn render_shorts_page(
         String::new()
     };
     let body = format!(
-        r#"<div class="shorts-layout" data-shorts-revision="{revision}" data-shorts-start="{first}" data-shorts-end="{full_end}" data-shorts-total="{total}" data-shorts-batch="{batch}"><header class="blog-section-heading shorts-heading"><h1 id="shorts-title">短记</h1>{count_markup}</header>{contents}</div>"#,
+        r#"<div class="shorts-layout" data-list-root="{list_root}" data-shorts-revision="{revision}" data-shorts-start="{first}" data-shorts-end="{full_end}" data-shorts-total="{total}" data-shorts-batch="{batch}"><header class="blog-section-heading shorts-heading"><h1 id="shorts-title">短记</h1>{count_markup}</header>{filters}{contents}</div>"#,
         first = if total > 0 { start + 1 } else { 0 },
         batch = SHORTS_PER_PAGE,
+        filters = author_filters("shorts", "来自于", &counts, selected),
     );
     let context = format!(
         "{}{}",
         author_context(config, true),
         shorts_calendar_panel(&visible)
     );
+    let title = selected.map_or_else(|| "短记".into(), |author| format!("短记 · {author}"));
     page(
-        "短记",
+        &title,
         &config.description,
         &config.title,
-        &config.description,
+        &config.author,
         &body,
         &extra_head,
         css_hash,
@@ -836,8 +972,48 @@ pub fn render_shorts_page(
     )
 }
 
+pub(crate) fn render_author_lists(
+    config: &SiteConfig,
+    posts: &[Post],
+    shorts: &[Short],
+    css_hash: &str,
+    wants: impl Fn(&str) -> bool,
+) -> BTreeMap<String, String> {
+    let post_authors = author_counts(
+        posts
+            .iter()
+            .filter(|post| !post.draft())
+            .map(|post| post.author(config)),
+        &config.author,
+    );
+    let short_authors = author_counts(
+        shorts
+            .iter()
+            .filter(|short| !short.draft())
+            .map(|short| short.author(config)),
+        &config.author,
+    );
+    let mut files = BTreeMap::new();
+    for (author, page, path) in author_pages("post", post_authors, POSTS_PER_PAGE) {
+        if wants(&path) {
+            let html = render_posts_by_author(config, posts, css_hash, page, Some(author));
+            files.insert(path, html);
+        }
+    }
+    for (author, page, path) in author_pages("shorts", short_authors, SHORTS_PER_PAGE) {
+        if wants(&path) {
+            let html = render_shorts_by_author(config, shorts, css_hash, page, Some(author));
+            files.insert(path, html);
+        }
+    }
+    files
+}
+
 /// Renders a single article with its reading table of contents and metadata rail.
 pub fn render_post(config: &SiteConfig, post: &Post, css_hash: &str) -> String {
+    let author = post.author(config);
+    let site_byline = author == config.author.trim();
+    let avatar = byline_avatar(config, author, 26);
     let words = format_word_count(word_count(post));
     let updated = post
         .updated()
@@ -850,12 +1026,11 @@ pub fn render_post(config: &SiteConfig, post: &Post, css_hash: &str) -> String {
         })
         .unwrap_or_default();
     let body = format!(
-        r#"<section class="article-shell reader-article"><article class="panel article-reading"><div class="article-inner"><div class="article-back-row"><a class="plain-button article-back" href="/post/">{back}返回列表</a></div><header class="article-heading article-headline"><h1 id="article-title">{title}</h1><p class="article-description article-deck">{description}</p><div class="article-author article-metadata"><span class="author-avatar" aria-hidden="true">{initial}</span><span class="article-author-name">{author}</span><div class="article-details"><time datetime="{date}">{date}</time><span>全文 {words} 字</span>{updated}</div></div><div class="mobile-reader-tools"><button type="button" class="copy-article-link plain-button">{copy}复制链接</button></div></header><div class="article-body article-body-text">{body}</div><footer class="article-end share-container"><a class="plain-button" href="/post/">{back}返回文章列表</a><button id="share-btn" class="plain-button share-button">{share}分享文章</button><span id="share-status" role="status"></span></footer></div></article></section>"#,
+        r#"<section class="article-shell reader-article"><article class="panel article-reading"><div class="article-inner"><div class="article-back-row"><a class="plain-button article-back" href="/post/">{back}返回列表</a></div><header class="article-heading article-headline"><h1 id="article-title">{title}</h1><p class="article-description article-deck">{description}</p><div class="article-author article-metadata"><span class="author-avatar" aria-hidden="true">{avatar}</span>{byline}<div class="article-details"><time datetime="{date}">{date}</time><span>全文 {words} 字</span>{updated}</div></div><div class="mobile-reader-tools"><button type="button" class="copy-article-link plain-button">{copy}复制链接</button></div></header><div class="article-body article-body-text">{body}</div><footer class="article-end share-container"><a class="plain-button" href="/post/">{back}返回文章列表</a><button id="share-btn" class="plain-button share-button">{share}分享文章</button><span id="share-status" role="status"></span></footer></div></article></section>"#,
         back = icon("arrow-left"),
         title = display_title(post.title()),
         description = escape_html(post.description()),
-        initial = author_avatar(config, 26),
-        author = escape_html(&config.author),
+        byline = author_tag("post", author, !site_byline, " article-author-name"),
         date = escape_html(post.date()),
         copy = icon("copy"),
         share = icon("share"),
@@ -863,7 +1038,7 @@ pub fn render_post(config: &SiteConfig, post: &Post, css_hash: &str) -> String {
     );
     let context = format!(
         r#"<section class="panel article-toc-panel"><h2>文章目录</h2><div class="reader-toc-slot"></div><div class="reading-progress-widget"><div><span>阅读进度</span><strong id="reading-percent">0%</strong></div><div class="reading-progress-track"><div id="reading-progress" class="reading-progress" aria-hidden="true"></div></div></div></section><section class="panel article-info-panel"><h2>关于这篇文章</h2><dl><div><dt>作者</dt><dd>{author}</dd></div><div><dt>发布日期</dt><dd>{date}</dd></div><div><dt>字数</dt><dd>{words} 字</dd></div></dl><button class="plain-button copy-article-link" type="button">{copy}复制文章链接</button></section>"#,
-        author = escape_html(&config.author),
+        author = escape_html(author),
         date = escape_html(post.date()),
         copy = icon("copy")
     );
@@ -878,7 +1053,7 @@ pub fn render_post(config: &SiteConfig, post: &Post, css_hash: &str) -> String {
         post.title(),
         post.description(),
         &config.title,
-        &config.description,
+        author,
         &body,
         &extra_head,
         css_hash,
@@ -912,7 +1087,7 @@ pub fn render_page(config: &SiteConfig, page_content: &Page, css_hash: &str) -> 
         &page_content.front_matter.title,
         &page_content.front_matter.description,
         &config.title,
-        &config.description,
+        &config.author,
         &body,
         &extra_head,
         css_hash,
@@ -928,7 +1103,7 @@ pub fn render_404(config: &SiteConfig, css_hash: &str) -> String {
         "Not Found",
         &config.description,
         &config.title,
-        &config.description,
+        &config.author,
         r#"<section class="article-shell reader-article reader-page"><article class="panel">
   <h1>404</h1>
   <p>The page you are looking for does not exist.</p>
@@ -956,7 +1131,7 @@ fn page(
     title: &str,
     description: &str,
     site_title: &str,
-    _site_description: &str,
+    author: &str,
     body: &str,
     extra_head: &str,
     css_hash: &str,
@@ -1043,7 +1218,7 @@ fn page(
         optional_head = optional_head,
         theme_bootstrap = include_str!("../../../assets/theme.js"),
         description = escape_html(description),
-        author = escape_html(&config.author),
+        author = escape_html(author),
         title = escape_html(title),
         site_title = escape_html(site_title),
         css_hash = css_hash,

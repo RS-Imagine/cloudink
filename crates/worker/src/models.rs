@@ -167,6 +167,17 @@ pub fn validate_draft(input: &JsValue, kind: Kind) -> JsResult<JsValue> {
     if aliases.length() != 0 {
         set(&normalized, "aliases", aliases)?;
     }
+    let author = property(&front, "author");
+    if !author.is_null() && !author.is_undefined() {
+        let author = author
+            .as_string()
+            .ok_or_else(|| error(400, "作者格式不正确。"))?;
+        if let Some(author) =
+            crate::authors::normalize_author(&author).map_err(|message| error(400, message))?
+        {
+            set(&normalized, "author", author)?;
+        }
+    }
     if kind == Kind::Post {
         set(&normalized, "date", date(property(&front, "date"))?)?;
         let updated = property(&front, "updated");

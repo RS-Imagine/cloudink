@@ -182,6 +182,7 @@ pub async fn render(
         "",
     )
     .test(&path)
+        || (crate::authors::author_page_file(&path).is_some() && !path.ends_with('/'))
     {
         canonical.set_pathname(&format!("{}/", canonical.pathname()));
     }
