@@ -704,14 +704,17 @@
                 maxlength="16"
             /></label>
             <div class="byline-field">
-              <label for="short-author">来自于</label>
+              <label for="short-author-select">来自于</label>
               <div id="short-author-chips" class="byline-chips" hidden></div>
+              <select id="short-author-select" class="author-select" disabled>
+                <option value="">选择已有作者</option>
+              </select>
               <div class="byline-entry">
                 <input
                   id="short-author"
-                  list="content-authors"
+                  aria-label="输入新作者姓名"
                   maxlength="80"
-                  placeholder="默认使用站点作者"
+                  placeholder="或输入新姓名"
                 />
                 <button id="short-author-add" type="button" class="quiet">添加</button>
               </div>
@@ -1179,14 +1182,17 @@
                 <div class="details-fields">
                   <label>日期<input id="date" type="date" /></label>
                   <div class="byline-field">
-                    <label for="post-author">作者</label>
+                    <label for="post-author-select">作者</label>
                     <div id="post-author-chips" class="byline-chips" hidden></div>
+                    <select id="post-author-select" class="author-select" disabled>
+                      <option value="">选择已有作者</option>
+                    </select>
                     <div class="byline-entry">
                       <input
                         id="post-author"
-                        list="content-authors"
+                        aria-label="输入新作者姓名"
                         maxlength="80"
-                        placeholder="默认使用站点作者"
+                        placeholder="或输入新姓名"
                       />
                       <button id="post-author-add" type="button" class="quiet">添加</button>
                     </div>
@@ -1476,13 +1482,18 @@
                   aria-labelledby="author-avatars-title"
                 >
                   <h3 id="author-avatars-title">作者头像</h3>
-                  <label
-                    >作者姓名<input
+                  <label for="avatar-author-select">作者姓名</label>
+                  <div class="avatar-author-entry">
+                    <select id="avatar-author-select" class="author-select" disabled>
+                      <option value="">选择已有作者</option>
+                    </select>
+                    <input
                       id="avatar-author"
-                      list="content-authors"
+                      aria-label="输入新作者姓名"
                       maxlength="300"
-                      placeholder="选择或输入姓名"
-                  /></label>
+                      placeholder="或输入新姓名"
+                    />
+                  </div>
                   <div class="site-icon-controls">
                     <span
                       id="author-avatar-preview"
@@ -1632,7 +1643,6 @@
         </section>
       </main>
     </div>
-    <datalist id="content-authors"></datalist>
     <dialog class="editor-info-dialog" id="editor-info-dialog" aria-labelledby="editor-info-title">
       <div class="editor-info-heading">
         <h2 id="editor-info-title">文章信息</h2>

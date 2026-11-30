@@ -1446,6 +1446,21 @@ dialog {
   gap: 8px;
   min-width: 0;
 }
+.author-select {
+  width: 100%;
+  min-width: 0;
+  padding-inline: 12px;
+}
+.avatar-author-entry {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+@media (max-width: 600px) {
+  .avatar-author-entry {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 .byline-chips,
 .byline-entry {
   display: flex;
@@ -1491,6 +1506,9 @@ dialog {
   padding-block: 12px;
 }
 .author-avatar-settings h3 {
+  margin: 0;
+}
+#author-avatars > label {
   margin: 0;
 }
 .author-avatar-sample {

@@ -126,6 +126,10 @@ pub fn build_site(content_root: impl AsRef<Path>, output_root: impl AsRef<Path>)
         post_list_dir.join("index.html"),
         render::render_posts(&config, &posts, &css_hash),
     )?;
+    write_if_changed(
+        post_list_dir.join("catalog.json"),
+        render::posts_catalog(&config, &posts),
+    )?;
     let list_pages = posts.len().div_ceil(render::POSTS_PER_PAGE).max(1);
     let page_root = post_list_dir.join("page");
     if page_root.exists() {

@@ -4,12 +4,27 @@ export function authorsOf(item) {
   return Array.isArray(item?.authors) ? item.authors : item?.author ? [item.author] : [];
 }
 
+export function fillAuthorOptions(select, names) {
+  const value = select.value;
+  const placeholder = select.options[0];
+  const options = Array.from(names, (name) => new Option(name, name));
+  select.replaceChildren(placeholder, ...options);
+  select.value = names.includes(value) ? value : '';
+  select.disabled = options.length === 0;
+}
+
 export function authorInput(id, changed = () => {}) {
   const input = $(id);
+  const select = $(id + '-select');
   const chips = $(id + '-chips');
   const add = $(id + '-add');
-  const placeholder = input.placeholder;
   let names = [];
+
+  function syncChoices() {
+    const options = [...select.options].slice(1);
+    for (const option of options) option.disabled = names.includes(option.value);
+    select.disabled = input.readOnly || !options.some((option) => !option.disabled);
+  }
 
   function render() {
     chips.replaceChildren(
@@ -35,19 +50,27 @@ export function authorInput(id, changed = () => {}) {
     );
     chips.hidden = names.length === 0;
     add.disabled = input.readOnly;
-    input.placeholder = names.length ? '选择或输入姓名' : placeholder;
+    syncChoices();
   }
 
-  function commit() {
-    const name = input.value.trim();
-    input.value = '';
+  function addName(name) {
     if (name && !names.includes(name)) {
       names.push(name);
       render();
       changed();
     }
   }
+  function commit() {
+    const name = input.value.trim();
+    input.value = '';
+    addName(name);
+  }
 
+  select.addEventListener('change', () => {
+    const name = select.value;
+    select.value = '';
+    addName(name);
+  });
   add.addEventListener('click', () => {
     commit();
     input.focus();
@@ -61,6 +84,10 @@ export function authorInput(id, changed = () => {}) {
 
   return {
     commit,
+    setOptions(available) {
+      fillAuthorOptions(select, available);
+      syncChoices();
+    },
     get({ includePending = true } = {}) {
       const pending = includePending ? input.value.trim() : '';
       return pending && !names.includes(pending) ? [...names, pending] : [...names];

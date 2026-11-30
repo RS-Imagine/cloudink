@@ -1,6 +1,6 @@
 // Refresh previously visited sections when opening the site. Serve in-site reads from cache.
 const CACHE_PREFIX = 'cloudink-reader-';
-const CACHE_NAME = CACHE_PREFIX + 'v5';
+const CACHE_NAME = CACHE_PREFIX + 'v6';
 const READER_BUNDLES = ['/client.js', '/theme.js', '/styles.css'];
 const READER_ASSETS = [...READER_BUNDLES, '/search_index.json'];
 const READER_SECTIONS = new Set(['/', '/post/', '/shorts/', '/archive/', '/about/']);

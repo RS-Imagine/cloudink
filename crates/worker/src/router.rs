@@ -250,9 +250,8 @@ impl PublicRouter<'_> {
             Some("shorts/index.html") => {
                 self.static_asset("/shorts/", 200, false, REVALIDATE).await
             }
-            Some("shorts/catalog.json") => {
-                self.static_asset("/shorts/catalog.json", 200, false, REVALIDATE)
-                    .await
+            Some("post/catalog.json" | "shorts/catalog.json") => {
+                self.static_asset(&path, 200, false, REVALIDATE).await
             }
             Some("search_index.json") => {
                 self.static_asset("/search_index.json", 200, false, REVALIDATE)
@@ -538,7 +537,7 @@ fn public_path(path: &str) -> JsResult<Option<String>> {
         "/404.html" | "/search_index.json" | "/_release.json" | "/manifest.webmanifest" => {
             return Ok(Some(path[1..].into()));
         }
-        "/shorts/catalog.json" => return Ok(Some("shorts/catalog.json".into())),
+        "/post/catalog.json" | "/shorts/catalog.json" => return Ok(Some(path[1..].into())),
         _ => {}
     }
     for section in ["/about", "/post", "/archive", "/shorts"] {

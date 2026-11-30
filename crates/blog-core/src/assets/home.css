@@ -1387,47 +1387,25 @@
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
-.reader-shell a.author-tag:is(:hover, :focus-visible, [aria-current='page']) {
-  border-color: var(--ci-primary);
-  background: var(--ci-hover);
-  color: var(--ci-primary);
-}
 .reader-shell .author-filters :is(a, button) {
   display: inline-flex;
   align-items: center;
   min-height: 32px;
 }
-.reader-shell .shorts-layout > .author-filters {
-  gap: 4px 6px;
-  margin-block: 6px 0;
-}
-.reader-shell .shorts-layout > .author-filters > .author-tag {
-  justify-content: center;
-  gap: 4px;
-  min-inline-size: 36px;
-  padding-inline: 10px;
-  border: 0;
-  border-radius: var(--ci-radius-pill);
+.reader-shell .author-filters button.author-tag {
   background: transparent;
-  font-size: 13px;
-  font-weight: 500;
 }
-.reader-shell .shorts-layout > .author-filters > .author-tag:is(:hover, :focus-visible) {
-  background: var(--ci-state-hover);
+.reader-shell .author-filters button.author-tag:is(:hover, :focus-visible) {
   color: var(--ci-primary);
 }
-.reader-shell .shorts-layout > .author-filters > :is([aria-current='page'], [aria-pressed='true']) {
-  background: var(--ci-state-selected);
-  color: var(--ci-on-primary-container);
+.reader-shell a.author-tag:is(:hover, :focus-visible, [aria-current='page']),
+.reader-shell .author-filters button.author-tag[aria-pressed='true'] {
+  border-color: var(--ci-primary);
+  background: var(--ci-hover);
+  color: var(--ci-primary);
 }
 .reader-shell [data-shorts-filter] > .author-tag > .icon {
-  flex: none;
-  inline-size: 18px;
-  block-size: 18px;
-  visibility: hidden;
-}
-.reader-shell [data-shorts-filter] > :is([aria-current='page'], [aria-pressed='true']) > .icon {
-  visibility: visible;
+  display: none;
 }
 @media (max-width: 767px) {
   .reader-shell .author-filters :is(a, button) {
@@ -1461,7 +1439,7 @@
   min-inline-size: 0;
   gap: 4px 14px;
 }
-.reader-shell .shorts-filter-status:not(.reader-sr-only) {
+.reader-shell :is(.shorts-filter-status, .post-filter-status):not(.reader-sr-only) {
   margin: 8px 0 0;
   font-size: 13px;
   color: var(--muted);

@@ -25,6 +25,7 @@ use crate::{image_references, models, site_assets, storage as r2};
 const CORE_FILES: &[&str] = &[
     "index.html",
     "post/index.html",
+    "post/catalog.json",
     "archive/index.html",
     "shorts/index.html",
     "shorts/catalog.json",
@@ -460,6 +461,7 @@ async fn select_render_files(
             [
                 "index.html",
                 "post/index.html",
+                "post/catalog.json",
                 "archive/index.html",
                 "search_index.json",
             ]
