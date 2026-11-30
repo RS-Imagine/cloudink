@@ -6,9 +6,7 @@ use worker::wasm_bindgen_futures::JsFuture;
 use worker::web_sys::{Request, Response, Url, WorkerGlobalScope};
 use worker::worker_sys::R2Bucket;
 
-use crate::authors::{
-    POSTS_PER_PAGE, SHORTS_PER_PAGE, author_counts, author_pages, content_author,
-};
+use crate::authors::{POSTS_PER_PAGE, SHORTS_PER_PAGE, author_counts, author_pages};
 use crate::browser_publish::{
     self, PENDING, PUBLISHED, compatible, copy, entries, generated_files, is_hash, manifest_key,
     nonnegative_integer, string_array, write_state,
@@ -29,6 +27,7 @@ const CORE_FILES: &[&str] = &[
     "post/index.html",
     "archive/index.html",
     "shorts/index.html",
+    "shorts/catalog.json",
     "404.html",
     "styles.css",
     "client.js",
@@ -201,7 +200,7 @@ pub async fn publish(request: &Request, storage: &R2Bucket, config: &Config) -> 
         return Err(error(413, "网站内容超过当前版本的发布大小限制。"));
     }
     let site = property(&release, "site");
-    site_assets::ensure_illustration(storage, &site).await?;
+    site_assets::ensure_site_images(storage, &site).await?;
     site_assets::ensure_icon(storage, &site).await?;
     let base_id = property(&base, "id");
     let pending = object(&[
@@ -377,11 +376,15 @@ fn required_pages(release: &JsValue) -> JsResult<Vec<String>> {
         }
         if !property(&front, "draft").is_truthy() {
             posts.push(slug);
-            let author = property(&front, "author").as_string();
-            post_authors.push(content_author(author.as_deref(), &site_author).to_owned());
+            let mut names = models::author_names(&front);
+            if names.is_empty() {
+                names.push(site_author.trim().to_owned());
+            }
+            post_authors.extend(names);
         }
     }
     let mut short_authors = Vec::new();
+    let mut short_count = 0;
     for (slug, source) in entries(&property(release, "markdown_shorts")) {
         let draft = models::parse_source(source.unchecked_ref(), Kind::Short)?;
         let front = property(&draft, "front_matter");
@@ -389,8 +392,12 @@ fn required_pages(release: &JsValue) -> JsResult<Vec<String>> {
             return Err(error(400, "短记地址与原稿不一致。"));
         }
         if !property(&front, "draft").is_truthy() {
-            let author = property(&front, "author").as_string();
-            short_authors.push(content_author(author.as_deref(), &site_author).to_owned());
+            short_count += 1usize;
+            let mut names = models::author_names(&front);
+            if names.is_empty() {
+                names.push(site_author.trim().to_owned());
+            }
+            short_authors.extend(names);
         }
     }
     let mut files: Vec<_> = CORE_FILES.iter().map(|path| (*path).to_owned()).collect();
@@ -399,7 +406,7 @@ fn required_pages(release: &JsValue) -> JsResult<Vec<String>> {
             .map(|number| format!("post/page/{number}/index.html")),
     );
     files.extend(
-        (2..=short_authors.len().div_ceil(SHORTS_PER_PAGE))
+        (2..=short_count.div_ceil(SHORTS_PER_PAGE))
             .map(|number| format!("shorts/page/{number}/index.html")),
     );
     for (section, authors, per_page) in [
@@ -473,7 +480,8 @@ async fn select_render_files(
     let earlier = copy(&property(base, "markdown_shorts"));
     let current = copy(&property(release, "markdown_shorts"));
     if JSON::stringify(&earlier)? != JSON::stringify(&current)? {
-        changed.extend(["index.html".to_owned(), "shorts/index.html".to_owned()]);
+        changed
+            .extend(["index.html", "shorts/index.html", "shorts/catalog.json"].map(str::to_owned));
         changed.extend(
             files
                 .iter()

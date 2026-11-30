@@ -99,6 +99,7 @@ pub async fn build(release: &JsValue, base: &JsValue, prior: &JsValue) -> JsResu
             let summary = object(&[
                 ("date", property(&front, "date")),
                 ("author", property(&front, "author")),
+                ("authors", property(&front, "authors")),
                 ("snippet", body.slice(0, 300).into()),
             ])?;
             set_own(&shorts, &slug, summary.into())?;
@@ -207,9 +208,16 @@ pub async fn editorial_digest(draft: &JsValue) -> JsResult<String> {
     if property(&aliases, "length").is_truthy() {
         parts.push(&aliases);
     }
-    let author = property(&front, "author");
-    if author.is_truthy() {
-        parts.push(&author);
+    let authors = models::author_names(&front);
+    match authors.as_slice() {
+        [] => {}
+        [author] => {
+            parts.push(&author.into());
+        }
+        _ => {
+            let names: Array = authors.into_iter().map(JsValue::from).collect();
+            parts.push(&names);
+        }
     }
     digest_text(&JSON::stringify(&parts)?).await
 }

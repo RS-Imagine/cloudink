@@ -703,13 +703,19 @@
                 placeholder="YYYY-MM-DD HH:MM"
                 maxlength="16"
             /></label>
-            <label
-              >来自于<input
-                id="short-author"
-                list="content-authors"
-                maxlength="80"
-                placeholder="默认使用站点作者"
-            /></label>
+            <div class="byline-field">
+              <label for="short-author">来自于</label>
+              <div id="short-author-chips" class="byline-chips" hidden></div>
+              <div class="byline-entry">
+                <input
+                  id="short-author"
+                  list="content-authors"
+                  maxlength="80"
+                  placeholder="默认使用站点作者"
+                />
+                <button id="short-author-add" type="button" class="quiet">添加</button>
+              </div>
+            </div>
             <label
               >正文（Markdown）<textarea
                 id="short-body"
@@ -1172,13 +1178,19 @@
                 </summary>
                 <div class="details-fields">
                   <label>日期<input id="date" type="date" /></label>
-                  <label
-                    >作者<input
-                      id="post-author"
-                      list="content-authors"
-                      maxlength="80"
-                      placeholder="默认使用站点作者"
-                  /></label>
+                  <div class="byline-field">
+                    <label for="post-author">作者</label>
+                    <div id="post-author-chips" class="byline-chips" hidden></div>
+                    <div class="byline-entry">
+                      <input
+                        id="post-author"
+                        list="content-authors"
+                        maxlength="80"
+                        placeholder="默认使用站点作者"
+                      />
+                      <button id="post-author-add" type="button" class="quiet">添加</button>
+                    </div>
+                  </div>
                   <div class="post-address-field">
                     <label for="slug">文章地址</label>
                     <input
@@ -1217,6 +1229,7 @@
           <div class="settings-layout">
             <nav class="settings-nav" aria-label="设置分类">
               <a class="plain-button" href="#site-form" aria-current="location">网站与外观</a>
+              <a class="plain-button" href="#author-avatars">作者头像</a>
               <a class="plain-button" href="#account-form">账号</a>
               <a class="plain-button" href="#backup-card">备份与恢复</a>
               <a class="plain-button" href="#service-card">运行信息</a>
@@ -1457,6 +1470,36 @@
                       placeholder="留空关闭统计"
                   /></label>
                 </details>
+                <section
+                  id="author-avatars"
+                  class="author-avatar-settings"
+                  aria-labelledby="author-avatars-title"
+                >
+                  <h3 id="author-avatars-title">作者头像</h3>
+                  <label
+                    >作者姓名<input
+                      id="avatar-author"
+                      list="content-authors"
+                      maxlength="300"
+                      placeholder="选择或输入姓名"
+                  /></label>
+                  <div class="site-icon-controls">
+                    <span
+                      id="author-avatar-preview"
+                      class="author-avatar-sample"
+                      aria-hidden="true"
+                    ></span>
+                    <button id="upload-author-avatar" type="button">上传头像</button>
+                    <button id="remove-author-avatar" type="button" class="quiet">移除头像</button>
+                  </div>
+                  <input
+                    id="author-avatar-file"
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp,image/gif,image/avif"
+                    hidden
+                  />
+                  <p id="author-avatar-status" class="operation-feedback" role="status" hidden></p>
+                </section>
                 <div class="form-actions">
                   <button type="submit" id="save-site">保存网站信息</button
                   ><button type="button" id="publish-settings" class="primary">发布网站信息</button>

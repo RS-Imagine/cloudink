@@ -3,6 +3,7 @@ import '../../assets/motion.js';
 import '../../assets/mobile.js';
 import { mountStudioShell } from './shell.js';
 import { feedback, confirmAction, mountEditorPanes } from './workflows.js';
+import { authorsOf, authorInput } from './author-input.js';
 
 const motion = window.CloudInkMotion;
 motion.mount();
@@ -33,7 +34,8 @@ async function imageUploadForm(file, options) {
   const { imageUploadForm: prepareImageUploadForm } = await imageUploadLoader;
   return prepareImageUploadForm(file, options || { compact: !keepOriginal.checked });
 }
-const fields = ['title', 'description', 'date', 'post-author', 'slug', 'body'];
+const fields = ['title', 'description', 'date', 'slug', 'body'];
+const postAuthors = authorInput('post-author', changed);
 const titleField = $('title');
 const descriptionField = $('description');
 const descriptionOverflow = $('description-overflow');
@@ -354,6 +356,7 @@ function prefetchArticle(slug) {
 function lockEditor(locked) {
   editorLocked = locked;
   fields.forEach((id) => ($(id).readOnly = locked));
+  postAuthors.setReadOnly(locked);
   $('slug').readOnly =
     locked || !!doc?.etag || posts.some((p) => p.slug === doc?.front_matter.slug && p.published);
 }
@@ -455,6 +458,7 @@ async function requestApi(path, options = {}) {
 function showLogin({ focus = false } = {}) {
   pendingWorkspace = null;
   $('content-authors').replaceChildren();
+  loadAuthorAvatars(null);
   shell.close();
   $('studio-skip').hidden = true;
   motion.cancelWithin($('app-view'));
@@ -674,8 +678,12 @@ function rememberAuthors(authors) {
     known.add(author);
   }
 }
+function loadShortAuthorNames() {
+  return api('/api/shorts?limit=1').then((data) => rememberAuthors(data.authors || []));
+}
+$('post-author').addEventListener('focus', () => void loadShortAuthorNames().catch(() => {}));
 function renderLists() {
-  rememberAuthors(posts.map((post) => post.author));
+  rememberAuthors(posts.flatMap(authorsOf));
   const hasPosts = (postCounts?.total ?? posts.length) > 0;
   const query = $('search').value.trim().toLowerCase();
   const sorted = [...posts].sort((a, b) => b.date.localeCompare(a.date));
@@ -867,7 +875,7 @@ function currentDraft() {
       title: $('title').value,
       slug: $('slug').value,
       date: $('date').value,
-      author: $('post-author').value.trim(),
+      authors: postAuthors.get({ includePending: false }),
       description: descriptionField.value,
       draft: true,
       ...(doc?.front_matter.updated ? { updated: doc.front_matter.updated } : {}),
@@ -905,7 +913,7 @@ function fillEditor(draft, etag) {
   descriptionField.value = draft.front_matter.description;
   descriptionField.scrollTop = 0;
   $('date').value = draft.front_matter.date;
-  $('post-author').value = draft.front_matter.author || '';
+  postAuthors.load(authorsOf(draft.front_matter));
   $('slug').value = draft.front_matter.slug;
   $('slug').readOnly =
     !!etag || posts.some((p) => p.slug === draft.front_matter.slug && p.published);
@@ -951,6 +959,7 @@ let editorToolsModule = null,
 const draftHistoryContext = {
   getSlug: () => doc?.front_matter?.slug,
   descriptionField,
+  postAuthors,
   sizeEditorFields,
   changed,
   notice,
@@ -975,8 +984,8 @@ $('open-draft-history')?.addEventListener('click', () => {
     .catch((error) => notice(error.message, 'error'));
 });
 async function saveCurrent() {
-  clearTimeout(autosaveTimer);
   if (!doc || $('editor-view').hidden) return;
+  clearTimeout(autosaveTimer);
   if (conflict) throw new Error('当前内容与云端冲突，请先下载原稿，再重新打开文章。');
   if (savePromise) {
     await savePromise;
@@ -1030,6 +1039,7 @@ async function saveCurrent() {
 async function flush() {
   if (uploading) await uploading;
   if (doc && !$('editor-view').hidden) {
+    postAuthors.commit();
     await saveCurrent();
     if (dirty > savedVersion) throw new Error('请先填写文章标题并保存，或下载当前原稿。');
   }
@@ -1566,6 +1576,78 @@ $('import-files').addEventListener('change', async (event) => {
     notice(error.message, 'error');
   }
 });
+const avatarAuthor = $('avatar-author');
+let authorAvatars = new Map();
+let pendingAvatarUpload = null;
+
+function renderAuthorAvatar() {
+  const name = avatarAuthor.value.trim();
+  const key = authorAvatars.get(name);
+  const preview = $('author-avatar-preview');
+  preview.textContent = Array.from(name)[0] || '';
+  preview.hidden = !name;
+  if (key) {
+    const image = new Image();
+    image.alt = '';
+    image.src = '/api/image?key=' + encodeURIComponent(key);
+    preview.replaceChildren(image);
+  }
+  $('upload-author-avatar').disabled = !name || Boolean(pendingAvatarUpload);
+  $('remove-author-avatar').disabled = !key || Boolean(pendingAvatarUpload);
+  avatarAuthor.readOnly = Boolean(pendingAvatarUpload);
+}
+
+function loadAuthorAvatars(settings) {
+  authorAvatars = new Map(Object.entries(settings?.authorAvatars || {}));
+  avatarAuthor.value = settings?.author?.trim() || '';
+  rememberAuthors([avatarAuthor.value, ...authorAvatars.keys()]);
+  $('author-avatar-status').hidden = true;
+  renderAuthorAvatar();
+}
+
+avatarAuthor.addEventListener('input', renderAuthorAvatar);
+avatarAuthor.addEventListener('focus', () => void loadShortAuthorNames().catch(() => {}));
+$('upload-author-avatar').addEventListener('click', () => $('author-avatar-file').click());
+$('remove-author-avatar').addEventListener('click', () => {
+  authorAvatars.delete(avatarAuthor.value.trim());
+  renderAuthorAvatar();
+  feedback('author-avatar-status', '头像将随网站信息发布后移除。', 'pending');
+});
+$('author-avatar-file').addEventListener('change', async (event) => {
+  const file = event.target.files[0];
+  event.target.value = '';
+  const name = avatarAuthor.value.trim();
+  if (!file || !name || pendingAvatarUpload) return;
+  const avatars = authorAvatars;
+  feedback('author-avatar-status', '正在上传头像…', 'pending');
+  const upload = (async () => {
+    const body = await imageUploadForm(file, { compact: true });
+    const { key } = await api('/api/upload', { method: 'POST', body });
+    if (avatars !== authorAvatars) return;
+    avatars.set(name, key);
+    rememberAuthors([name]);
+    feedback('author-avatar-status', '头像已选好，发布网站信息后生效。', 'success');
+  })();
+  pendingAvatarUpload = upload;
+  renderAuthorAvatar();
+  try {
+    await upload;
+  } catch (error) {
+    feedback('author-avatar-status', error.message, 'error');
+  } finally {
+    pendingAvatarUpload = null;
+    renderAuthorAvatar();
+  }
+});
+
+async function collectSiteSettings(form) {
+  await Promise.all([illustrationPicker?.ready(), iconPicker?.ready(), pendingAvatarUpload]);
+  return {
+    ...Object.fromEntries(new FormData(form)),
+    authorAvatars: Object.fromEntries(authorAvatars),
+  };
+}
+
 $('settings').addEventListener('click', async () => {
   if (editorLocked) return;
   const version = ++navigationVersion;
@@ -1581,6 +1663,7 @@ $('settings').addEventListener('click', async () => {
     settingsEtag = data.etag;
     iconPicker?.load(data.site, { derivativesReady: data.siteIconDerivativesReady !== false });
     homePicker.load(data.site);
+    loadAuthorAvatars(data.site);
     $('site-form').elements.themePalette.value = data.site.themePalette || 'ink';
     $('site-form').elements.readingFont.value = data.site.readingFont || 'serif';
     applySiteAppearance(data.site);
@@ -1640,9 +1723,7 @@ $('site-form').addEventListener('submit', (event) => {
     'save-site',
     '正在保存…',
     async () => {
-      await illustrationPicker?.ready();
-      await iconPicker?.ready();
-      const values = Object.fromEntries(new FormData(form));
+      const values = await collectSiteSettings(form);
       const data = await api('/api/settings', {
         method: 'PUT',
         body: { site: values, etag: settingsEtag },
@@ -1655,9 +1736,7 @@ $('site-form').addEventListener('submit', (event) => {
 });
 $('publish-settings').addEventListener('click', () =>
   action('publish-settings', '正在提交发布…', async () => {
-    await illustrationPicker?.ready();
-    await iconPicker?.ready();
-    const values = Object.fromEntries(new FormData($('site-form')));
+    const values = await collectSiteSettings($('site-form'));
     const saved = await api('/api/settings', {
       method: 'PUT',
       body: { site: values, etag: settingsEtag },
@@ -1733,6 +1812,7 @@ function loadBackup() {
           $('site-form').elements.readingFont.value = result.site.readingFont || 'serif';
           iconPicker?.load(result.site);
           illustrationPicker?.load(result.site);
+          loadAuthorAvatars(result.site);
           applySiteAppearance(result.site);
           for (const [key, value] of Object.entries(result.site))
             if ($('site-form').elements[key]) $('site-form').elements[key].value = value;

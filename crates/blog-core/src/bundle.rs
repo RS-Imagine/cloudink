@@ -43,6 +43,7 @@ pub fn render_release(input: &str) -> Result<BTreeMap<String, String>> {
                         | "post/index.html"
                         | "archive/index.html"
                         | "shorts/index.html"
+                        | "shorts/catalog.json"
                         | "404.html"
                         | "styles.css"
                         | "client.js"
@@ -210,6 +211,12 @@ pub fn render_release(input: &str) -> Result<BTreeMap<String, String>> {
         files.insert(
             "shorts/index.html".into(),
             render::render_shorts(&release.site, &shorts, &css_hash),
+        );
+    }
+    if wants("shorts/catalog.json") {
+        files.insert(
+            "shorts/catalog.json".into(),
+            render::shorts_catalog(&release.site, &shorts),
         );
     }
     for number in 2..=short_pages {

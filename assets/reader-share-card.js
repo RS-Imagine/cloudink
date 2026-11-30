@@ -108,7 +108,10 @@ export async function openShareCard({ showDialog, shareBtn, t }) {
   const siteName = (
     document.querySelector('.site-brand .site-title')?.innerText || document.title
   ).trim();
-  const author = (document.querySelector('.article-author-name')?.innerText || '').trim();
+  const author = [...document.querySelectorAll('.article-author-name')]
+    .map((name) => name.textContent.trim())
+    .filter(Boolean)
+    .join('、');
   const domain = window.location.host + window.location.pathname;
 
   const titleFont = `600 46px ${readingFont}`;

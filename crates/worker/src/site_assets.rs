@@ -117,7 +117,19 @@ pub async fn ensure_icon(storage: &R2Bucket, site: &JsValue) -> JsResult<()> {
     set(site, "siteIconSize", property(&object, "size"))
 }
 
-pub async fn ensure_illustration(storage: &R2Bucket, site: &JsValue) -> JsResult<()> {
+pub async fn ensure_site_images(storage: &R2Bucket, site: &JsValue) -> JsResult<()> {
+    ensure_illustration(storage, site).await?;
+    let keys = crate::browser_publish::entries(&property(site, "authorAvatars"))
+        .map(|(_, key)| {
+            key.as_string()
+                .filter(|key| crate::models::valid_author_avatar(key))
+                .ok_or_else(|| error(400, "作者头像地址无效。"))
+        })
+        .collect::<JsResult<Vec<_>>>()?;
+    crate::image_references::ensure_keys(storage, keys).await
+}
+
+async fn ensure_illustration(storage: &R2Bucket, site: &JsValue) -> JsResult<()> {
     let key = property(site, "homeIllustration");
     if !key.is_truthy() || key == "default" {
         return Ok(());

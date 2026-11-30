@@ -1,4 +1,5 @@
 import { $ } from './dom.js';
+import { authorsOf } from './author-input.js';
 
 const SNAPSHOT_PREFIX = 'cloudink-snapshots:';
 const SNAPSHOT_MERGE_MS = 30_000;
@@ -22,7 +23,14 @@ export function saveLocalSnapshot(slug, draft) {
   } catch {}
 }
 
-export function openDraftHistory({ getSlug, descriptionField, sizeEditorFields, changed, notice }) {
+export function openDraftHistory({
+  getSlug,
+  descriptionField,
+  postAuthors,
+  sizeEditorFields,
+  changed,
+  notice,
+}) {
   const slug = getSlug();
   if (!slug) {
     notice('请先打开或新建一篇文章。', 'info');
@@ -62,7 +70,7 @@ export function openDraftHistory({ getSlug, descriptionField, sizeEditorFields, 
         if (confirm('确定恢复到该历史快照吗？当前编辑框内容将被替换。')) {
           $('body').value = snap.draft?.body_markdown || '';
           if (snap.draft?.front_matter?.title) $('title').value = snap.draft.front_matter.title;
-          $('post-author').value = snap.draft?.front_matter?.author || '';
+          postAuthors.load(authorsOf(snap.draft?.front_matter));
           if (snap.draft?.front_matter?.description)
             descriptionField.value = snap.draft.front_matter.description;
           sizeEditorFields();

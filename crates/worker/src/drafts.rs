@@ -1,4 +1,4 @@
-use worker::js_sys::{Date, JsString, Object, RegExp};
+use worker::js_sys::{Array, Date, JSON, JsString, Object, RegExp};
 use worker::wasm_bindgen::{JsCast, JsValue};
 use worker::wasm_bindgen_futures::JsFuture;
 use worker::web_sys::{Request, Response, Url};
@@ -332,7 +332,7 @@ pub async fn draft_summary(
             "title",
             title.unchecked_ref::<JsString>().slice(0, 120).into(),
         ),
-        ("author", draft_author(&front)),
+        ("authors", draft_authors(&front)?),
         ("date", property(&front, "date")),
         (
             "description",
@@ -366,7 +366,7 @@ pub async fn short_summary(
     let summary = object(&[
         ("source_digest", source_digest(source).await?.into()),
         ("date", property(&front, "date")),
-        ("author", draft_author(&front)),
+        ("authors", draft_authors(&front)?),
         (
             "snippet",
             body.unchecked_ref::<JsString>()
@@ -381,9 +381,10 @@ pub async fn short_summary(
     Ok(summary)
 }
 
-fn draft_author(front: &JsValue) -> JsValue {
-    property(front, "author")
-        .as_string()
-        .unwrap_or_default()
-        .into()
+fn draft_authors(front: &JsValue) -> JsResult<JsValue> {
+    let names: Array = models::author_names(front)
+        .into_iter()
+        .map(JsValue::from)
+        .collect();
+    Ok(JSON::stringify(&names)?.into())
 }

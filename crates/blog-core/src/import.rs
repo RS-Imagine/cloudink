@@ -178,14 +178,33 @@ pub fn import_markdown(raw: &str, filename: &str, today: &str, slug: &str) -> Re
     if description.encode_utf16().count() > 2000 {
         bail!("摘要最多 2000 个字符。");
     }
-    let author = text(&table, "author")?.unwrap_or_default();
-    let author = crate::authors::normalize_author(&author)
-        .map_err(anyhow::Error::msg)?
-        .map(str::to_owned);
+    let mut authors = table
+        .get("authors")
+        .map(|value| -> Result<Vec<String>> {
+            let names = value
+                .as_array()
+                .context("文章信息 authors 的格式不正确。")?;
+            names
+                .iter()
+                .map(|name| {
+                    name.as_str()
+                        .map(str::to_owned)
+                        .context("作者姓名应为文本。")
+                })
+                .collect()
+        })
+        .transpose()?;
+    let mut author = if authors.is_none() {
+        text(&table, "author")?
+    } else {
+        None
+    };
+    crate::store::normalize_byline(&mut author, &mut authors)?;
     Ok(PostDraft {
         front_matter: FrontMatter {
             title,
             author,
+            authors,
             date: date(&published)?,
             updated,
             slug: slug.to_string(),

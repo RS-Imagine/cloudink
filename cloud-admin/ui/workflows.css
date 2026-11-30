@@ -521,10 +521,14 @@ button[aria-busy='true']::before {
   border-radius: 24px;
   background: var(--ci-surface);
   box-shadow: none;
+}
+.settings-card,
+.author-avatar-settings {
   scroll-margin-top: calc(var(--ci-admin-sticky-top, 80px) + 76px);
 }
 @media (min-width: 768px) and (max-width: 960px) {
-  .settings-card {
+  .settings-card,
+  .author-avatar-settings {
     scroll-margin-top: calc(var(--ci-admin-sticky-top, 80px) + 120px);
   }
 }
@@ -893,6 +897,9 @@ button[aria-busy='true']::before {
   .settings-card {
     padding: 24px 16px;
     border-radius: 16px;
+  }
+  .settings-card,
+  .author-avatar-settings {
     scroll-margin-top: 112px;
   }
   #site-form {
