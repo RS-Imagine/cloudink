@@ -35,7 +35,7 @@
 
 在 Worker 的 **Settings → Builds → Build watch paths** 保持 Include paths 为 `*`，将 `README.md` 和 `docs/*` 加到 Exclude paths。只修改说明的提交会跳过部署，包含其他文件改动的提交会照常触发。[Cloudflare 构建路径说明](https://developers.cloudflare.com/workers/ci-cd/builds/build-watch-paths/)
 
-可在 Workers Builds 的生产构建配置中启用 R2 缓存，复用 `STORAGE` 所用的私有桶。前端产物和打包工具各占用一个固定对象，单个压缩包上限为 16 MiB。
+可在 Workers Builds 的生产构建配置中启用 R2 缓存，复用 `STORAGE` 所用的私有桶。前端资源、浏览器 WASM、编译后的 Worker 和打包工具各占用一个固定对象，单个压缩包上限为 16 MiB。
 
 | 构建变量                              | 值                                           |
 | ------------------------------------- | -------------------------------------------- |
@@ -47,7 +47,7 @@
 
 缓存凭据供受信任的生产构建使用。短期凭据可将权限限定为对 `build-cache/` 前缀的 `GetObject` 和 `PutObject`，并在到期前更新。普通 R2 写入令牌的范围是所选桶。[R2 访问令牌](https://developers.cloudflare.com/r2/api/tokens/) · [R2 短期凭据](https://developers.cloudflare.com/r2/api/s3/temporary-credentials/)
 
-生产构建校验前端源码指纹、工具版本和压缩包摘要。只改后端时复用前端产物，并重新计算当前 Worker 的缓存版本。缓存缺失、失效或连接失败时直接构建，成功后覆盖需要更新的缓存。首次启用会先完整构建并填充缓存。
+生产构建校验源码指纹、工具版本和压缩包摘要。只改后台界面时可以复用两份 WASM 产物。只改后端时复用前端资源。缓存缺失、失效或连接失败时重新构建相应产物。首次启用会先完整构建并填充缓存。
 
 ## 日常只使用后台
 

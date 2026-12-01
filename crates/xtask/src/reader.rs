@@ -23,26 +23,25 @@ const HEADERS: &str = concat!(
     "/reader-assets/*\n  X-Content-Type-Options: nosniff\n  Cache-Control: public, max-age=0, must-revalidate\n",
 );
 
-pub fn seed(content: &Path, output: &Path) -> Result<()> {
-    // The template build uses a synthetic site in its own working directory.
-    for path in [content, output] {
-        if let Err(error) = fs::remove_dir_all(path)
-            && error.kind() != ErrorKind::NotFound
-        {
-            return Err(error).with_context(|| format!("clear {}", path.display()));
-        }
+pub fn seed(root: &Path, wasm: &Path, output: &Path) -> Result<()> {
+    if let Err(error) = fs::remove_dir_all(output)
+        && error.kind() != ErrorKind::NotFound
+    {
+        return Err(error).with_context(|| format!("clear {}", output.display()));
     }
-    fs::create_dir_all(content)?;
-    fs::write(
-        content.join("site.toml"),
-        concat!(
-            "title = \"CloudInk\"\nsubtitle = \"记录所见，整理所想\"\nauthor = \"CloudInk\"\n",
-            "description = \"使用后台设置你的博客，开始第一篇文章。\"\n",
-        ),
+    crate::run(
+        std::process::Command::new("node")
+            .current_dir(root)
+            .arg("scripts/render-seed.mjs")
+            .arg(wasm)
+            .arg(output),
     )?;
-    fs::write(
-        content.join("about.md"),
-        "+++\ntitle = \"About\"\n+++\n\nWelcome to my blog.",
+    for asset in ["blog_wasm.js", "blog_wasm_bg.wasm"] {
+        fs::copy(wasm.join(asset), output.join(asset))?;
+    }
+    fs::copy(
+        root.join("assets/editorial-botanical.webp"),
+        output.join("editorial-botanical.webp"),
     )?;
     Ok(())
 }

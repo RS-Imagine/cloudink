@@ -72,7 +72,7 @@ impl PublicRouter<'_> {
             if !can_read {
                 return method_not_allowed(false);
             }
-            url.set_pathname("/");
+            url.set_pathname(assets::EDITOR_SHELL);
             let init = RequestInit::new();
             init.set_method("GET");
             init.set_headers_headers(&self.request.headers());
@@ -487,14 +487,7 @@ impl PublicRouter<'_> {
         if path == "/" || path.ends_with('/') || path.ends_with(".html") {
             request.headers().delete("If-None-Match")?;
         }
-        let binding = self
-            .env
-            .assets("ASSETS")
-            .map_err(|error| worker::js_sys::Error::new(&error.to_string()))?;
-        let binding = binding.into_rpc::<worker::worker_sys::Fetcher>();
-        let response: Response = JsFuture::from(binding.fetch(&request)?)
-            .await?
-            .unchecked_into();
+        let response = assets::fetch(self.env, &request).await?;
         let response = if self.request.method() != "HEAD" && is_html(&response)? {
             let body = JsFuture::from(response.text()?).await?.unchecked_into();
             let clean = crate::page_rendering::sanitize(&body).await?;

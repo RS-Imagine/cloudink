@@ -66,101 +66,67 @@ fn build(root: &Path, cache: Option<&Cache>) -> Result<()> {
         .open(work.join(".build.lock"))?;
     lock.lock().context("lock CloudInk build outputs")?;
 
-    run(Command::new("rustup").current_dir(root).args([
-        "target",
-        "add",
-        "wasm32-unknown-unknown",
-    ]))?;
-    let frontend = cache.and_then(|cache| match cache::frontend_key(root) {
-        Ok(key) => Some((cache, key)),
-        Err(error) => {
-            eprintln!("CloudInk frontend cache disabled: {error:#}");
-            None
-        }
-    });
-    let frontend_restored = frontend.as_ref().is_some_and(|(cache, key)| {
-        cache.restore(Artifact::Frontend, key, &work)
-            && admin::restore_generated(root, &work)
-                .inspect_err(|error| eprintln!("CloudInk frontend cache incomplete: {error:#}"))
-                .is_ok()
-    });
-    if !frontend_restored {
-        build_frontend(root, &work)?;
-    }
+    Artifact::Frontend.materialize(cache::frontend_key(root), &work, cache, || {
+        build_frontend(root, &work, cache)
+    })?;
     admin::write_versions(root, &work.join("worker-versions.rs"))?;
 
-    let (worker_build, tool_to_save) = worker_build(root, &work, cache)?;
-    run(Command::new(worker_build).current_dir(root).args([
-        "--release",
-        "--out-dir",
-        "../../build-work/reader-worker",
-        "crates/worker",
-        "--",
-        "--locked",
-    ]))?;
-    if let Some((cache, key)) = frontend.filter(|_| !frontend_restored) {
-        cache.save(Artifact::Frontend, &key, &work);
-    }
-    if let (Some(cache), Some(key)) = (cache, tool_to_save) {
-        cache.save(Artifact::WorkerBuild, &key, &work);
-    }
-    Ok(())
+    Artifact::Worker.materialize(cache::worker_key(root), &work, cache, || {
+        wasm_target(root)?;
+        let worker_build = worker_build(root, &work, cache)?;
+        run(Command::new(worker_build).current_dir(root).args([
+            "--release",
+            "--out-dir",
+            "../../build-work/reader-worker",
+            "crates/worker",
+            "--",
+            "--locked",
+        ]))
+    })
 }
 
-fn build_frontend(root: &Path, work: &Path) -> Result<()> {
+fn build_frontend(root: &Path, work: &Path, cache: Option<&Cache>) -> Result<()> {
     let tools = vendor::prepare(work)?;
+    let wasm = work.join("browser-wasm");
+    Artifact::BrowserWasm.materialize(cache::browser_wasm_key(root), work, cache, || {
+        wasm_target(root)?;
+        run(Command::new(vendor::wasm_pack(work)?)
+            .current_dir(root)
+            .args(["build", "crates/blog-wasm", "--target", "web", "--out-dir"])
+            .arg(&wasm)
+            .args(["--no-typescript", "--no-pack"])
+            .env("CARGO_PROFILE_RELEASE_OPT_LEVEL", "s")
+            .env("CARGO_PROFILE_RELEASE_LTO", "thin")
+            .env("CARGO_PROFILE_RELEASE_CODEGEN_UNITS", "1"))
+    })?;
+    let worker_assets = work.join("worker-assets");
+    if worker_assets.exists() {
+        fs::remove_dir_all(&worker_assets)?;
+    }
+    fs::create_dir_all(&worker_assets)?;
+    let output = work.join("web-public");
+    reader::seed(root, &wasm, &output)?;
     let sources = tempfile::tempdir_in(&tools.vendor)?;
     bundle::snapshot_sources(root, sources.path())?;
     let bundler = bundle::Bundler {
         program: &tools.esbuild,
         sources: sources.path(),
     };
-    run(Command::new(tools.wasm_pack)
-        .current_dir(root)
-        .args([
-            "build",
-            "crates/blog-wasm",
-            "--target",
-            "web",
-            "--out-dir",
-            "../../cloud-admin/ui/wasm",
-            "--no-typescript",
-        ])
-        .env("CARGO_PROFILE_RELEASE_OPT_LEVEL", "s")
-        .env("CARGO_PROFILE_RELEASE_LTO", "thin")
-        .env("CARGO_PROFILE_RELEASE_CODEGEN_UNITS", "1"))?;
-
-    let worker_assets = work.join("worker-assets");
-    fs::create_dir_all(&worker_assets)?;
-    let content = work.join("web-content");
-    let output = work.join("web-public");
-    reader::seed(&content, &output)?;
-    run(cargo()
-        .current_dir(root)
-        .args([
-            "run",
-            "--locked",
-            "--release",
-            "-p",
-            "sitegen",
-            "--",
-            "build",
-        ])
-        .env("BLOG_CONTENT_ROOT", &content)
-        .env("BLOG_OUTPUT_ROOT", &output))?;
     reader::bundle(root, &output, &worker_assets, &tools.vendor, &bundler)?;
     admin::build(root, &worker_assets, &output, &bundler)
+}
+
+fn wasm_target(root: &Path) -> Result<()> {
+    run(Command::new("rustup")
+        .current_dir(root)
+        .args(["target", "add", "wasm32-unknown-unknown"]))
 }
 
 fn cargo() -> Command {
     Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
 }
 
-fn worker_build(
-    root: &Path,
-    work: &Path,
-    cache: Option<&Cache>,
-) -> Result<(PathBuf, Option<String>)> {
+fn worker_build(root: &Path, work: &Path, cache: Option<&Cache>) -> Result<PathBuf> {
     const VERSION: &str = "0.9.0";
     let location = work.join("worker-tools");
     let executable = location
@@ -198,8 +164,11 @@ fn worker_build(
             matches_version(),
             "worker-build did not report version {VERSION}"
         );
+        if let Some((cache, key)) = cache.zip(key.as_deref()) {
+            cache.save(Artifact::WorkerBuild, key, work);
+        }
     }
-    Ok((executable, key.filter(|_| !installed && !restored)))
+    Ok(executable)
 }
 
 fn run(command: &mut Command) -> Result<()> {

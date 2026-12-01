@@ -7,9 +7,9 @@ use std::collections::BTreeMap;
 use std::env;
 use std::fmt::Write;
 use std::fs;
-use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::process::Command;
+use std::thread;
 
 #[derive(Deserialize)]
 struct Archive {
@@ -26,7 +26,6 @@ struct Catalog {
 
 pub struct Tools {
     pub esbuild: PathBuf,
-    pub wasm_pack: PathBuf,
     pub vendor: PathBuf,
 }
 
@@ -34,46 +33,54 @@ pub fn prepare(work: &Path) -> Result<Tools> {
     let lock: Catalog = serde_json::from_str(include_str!("../vendor-lock.json"))?;
     let vendor = work.join("vendor");
     let modules = vendor.join("node_modules");
-    let agent = ureq::AgentBuilder::new()
-        .timeout(Duration::from_secs(120))
-        .try_proxy_from_env(true)
-        .build();
-    for (name, archive) in lock.packages {
-        populate(&agent, &archive, &modules.join(name), "package")?;
-    }
-
     let target = platform()?;
     let esbuild = lock
         .esbuild
         .get(&target)
         .context("missing esbuild archive")?;
     let esbuild_dir = vendor.join("esbuild").join(&target);
-    populate(&agent, esbuild, &esbuild_dir, "package")?;
+    thread::scope(|scope| {
+        let binary = scope.spawn(|| populate(esbuild, &esbuild_dir, "package"));
+        let packages: Vec<_> = lock
+            .packages
+            .into_iter()
+            .map(|(name, archive)| {
+                let target = modules.join(name);
+                scope.spawn(move || populate(&archive, &target, "package"))
+            })
+            .collect();
+        for download in packages.into_iter().chain([binary]) {
+            download
+                .join()
+                .map_err(|_| anyhow::anyhow!("vendor download panicked"))??;
+        }
+        Ok::<_, anyhow::Error>(())
+    })?;
     let esbuild = esbuild_dir.join(if cfg!(windows) {
         "esbuild.exe"
     } else {
         "bin/esbuild"
     });
 
+    Ok(Tools { esbuild, vendor })
+}
+
+pub fn wasm_pack(work: &Path) -> Result<PathBuf> {
+    let lock: Catalog = serde_json::from_str(include_str!("../vendor-lock.json"))?;
+    let target = platform()?;
     let wasm = lock
         .wasm_pack
         .get(&target)
         .context("missing wasm-pack archive")?;
-    let wasm_dir = vendor.join("wasm-pack").join(&target);
+    let wasm_dir = work.join("vendor/wasm-pack").join(&target);
     let root = wasm
         .url
         .rsplit('/')
         .next()
         .and_then(|name| name.strip_suffix(".tar.gz"))
         .context("invalid wasm-pack archive name")?;
-    populate(&agent, wasm, &wasm_dir, root)?;
-    let wasm_pack = wasm_dir.join(format!("wasm-pack{}", env::consts::EXE_SUFFIX));
-
-    Ok(Tools {
-        esbuild,
-        wasm_pack,
-        vendor,
-    })
+    populate(wasm, &wasm_dir, root)?;
+    Ok(wasm_dir.join(format!("wasm-pack{}", env::consts::EXE_SUFFIX)))
 }
 
 fn platform() -> Result<String> {
@@ -91,7 +98,7 @@ fn platform() -> Result<String> {
     Ok(format!("{platform}-{arch}"))
 }
 
-fn populate(agent: &ureq::Agent, archive: &Archive, target: &Path, root: &str) -> Result<()> {
+fn populate(archive: &Archive, target: &Path, root: &str) -> Result<()> {
     let marker = ".integrity";
     if fs::read_to_string(target.join(marker)).is_ok_and(|value| value == archive.integrity) {
         return Ok(());
@@ -100,12 +107,27 @@ fn populate(agent: &ureq::Agent, archive: &Archive, target: &Path, root: &str) -
     fs::create_dir_all(parent)?;
     let temporary = tempfile::tempdir_in(parent)?;
     eprintln!("Fetching {}", archive.url);
-    let response = agent
-        .get(&archive.url)
-        .call()
-        .with_context(|| format!("fetch {}", archive.url))?;
-    let mut bytes = Vec::new();
-    response.into_reader().read_to_end(&mut bytes)?;
+    let download = temporary.path().join("package.tar.gz");
+    crate::run(
+        Command::new("curl")
+            .args([
+                "--disable",
+                "--fail",
+                "--silent",
+                "--show-error",
+                "--location",
+                "--proto",
+                "=https",
+                "--proto-redir",
+                "=https",
+                "--max-time",
+                "120",
+                "--output",
+            ])
+            .arg(&download)
+            .arg(&archive.url),
+    )?;
+    let bytes = fs::read(download)?;
     ensure!(
         matches_integrity(&bytes, &archive.integrity),
         "Checksum mismatch for {}",
