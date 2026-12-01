@@ -80,7 +80,7 @@ fn build(root: &Path, cache: Option<&Cache>) -> Result<()> {
     });
     let frontend_restored = frontend.as_ref().is_some_and(|(cache, key)| {
         cache.restore(Artifact::Frontend, key, &work)
-            && admin::restore_generated(root, &work.join("worker-assets"))
+            && admin::restore_generated(root, &work)
                 .inspect_err(|error| eprintln!("CloudInk frontend cache incomplete: {error:#}"))
                 .is_ok()
     });
@@ -132,7 +132,6 @@ fn build_frontend(root: &Path, work: &Path) -> Result<()> {
 
     let worker_assets = work.join("worker-assets");
     fs::create_dir_all(&worker_assets)?;
-    admin::build(root, &worker_assets, &bundler)?;
     let content = work.join("web-content");
     let output = work.join("web-public");
     reader::seed(&content, &output)?;
@@ -149,7 +148,8 @@ fn build_frontend(root: &Path, work: &Path) -> Result<()> {
         ])
         .env("BLOG_CONTENT_ROOT", &content)
         .env("BLOG_OUTPUT_ROOT", &output))?;
-    reader::bundle(root, &output, &worker_assets, &tools.vendor, &bundler)
+    reader::bundle(root, &output, &worker_assets, &tools.vendor, &bundler)?;
+    admin::build(root, &worker_assets, &output, &bundler)
 }
 
 fn cargo() -> Command {

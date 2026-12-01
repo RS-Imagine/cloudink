@@ -13,8 +13,6 @@ use crate::public_cache::{
 use crate::runtime::{js_string, property};
 use crate::{admin, assets};
 
-const ASSET_CACHE: &str = "public, max-age=300, stale-while-revalidate=86400";
-const IMMUTABLE: &str = "public, max-age=31536000, immutable";
 const PTR_TTL: u32 = 30;
 const PAGE_TTL: u32 = 604800;
 const DISCOVERY_TTL: u32 = 3600;
@@ -116,17 +114,16 @@ impl PublicRouter<'_> {
         }
         if matches!(
             path.as_str(),
-            "/sw.js" | "/client.js" | "/theme.js" | "/styles.css"
-        ) {
+            "/sw.js"
+                | "/client.js"
+                | "/theme.js"
+                | "/styles.css"
+                | "/blog_wasm.js"
+                | "/blog_wasm_bg.wasm"
+                | "/favicon.svg"
+        ) || READER_ASSET.with(|pattern| pattern.test(&path))
+        {
             return self.static_asset(&path, 200, false, REVALIDATE).await;
-        }
-        if path == "/favicon.svg" || READER_ASSET.with(|pattern| pattern.test(&path)) {
-            let policy = if path.starts_with("/reader-assets/fonts/") {
-                IMMUTABLE
-            } else {
-                ASSET_CACHE
-            };
-            return self.static_asset(&path, 200, false, policy).await;
         }
         if capture(&SHORT_PAGE, &path).as_deref() == Some("1") {
             url.set_pathname("/shorts/");
@@ -149,7 +146,7 @@ impl PublicRouter<'_> {
                 "Location",
                 &Url::new_with_base(&location, &url.origin())?.pathname(),
             )?;
-            return protect(&stream_response(None, 302, &headers)?, false, ASSET_CACHE);
+            return protect(&stream_response(None, 302, &headers)?, false, REVALIDATE);
         }
 
         let id = truthy_string(&property(&published, "id"));
@@ -206,7 +203,7 @@ impl PublicRouter<'_> {
             return protect(
                 &text_response((!head).then_some(script.as_str()), 200, &headers)?,
                 analytics,
-                ASSET_CACHE,
+                REVALIDATE,
             );
         }
 
@@ -225,7 +222,7 @@ impl PublicRouter<'_> {
         }
         match key.as_deref() {
             Some("manifest.webmanifest") => {
-                self.static_asset("/manifest.webmanifest", 200, false, ASSET_CACHE)
+                self.static_asset("/manifest.webmanifest", 200, false, REVALIDATE)
                     .await
             }
             Some("_release.json") => {
@@ -279,7 +276,23 @@ impl PublicRouter<'_> {
 
     async fn published(&self) -> JsResult<JsValue> {
         let key = self.cache_key(Group::Pointer)?;
-        let cached = cache::read(&key).await;
+        let headers = self.request.headers();
+        // A normal browser navigation or explicit revalidation needs the current
+        // pointer even when the publishing request ran in another data center.
+        let revalidate = headers.get("Sec-Fetch-Mode")?.as_deref() == Some("navigate")
+            || headers.get("Cache-Control")?.is_some_and(|value| {
+                value.split(',').any(|value| {
+                    let directive = value.trim();
+                    directive.eq_ignore_ascii_case("no-cache")
+                        || directive.eq_ignore_ascii_case("no-store")
+                        || directive.eq_ignore_ascii_case("max-age=0")
+                })
+            });
+        let cached = if revalidate {
+            None
+        } else {
+            cache::read(&key).await
+        };
         let published = match &cached {
             Some(pointer) => JsFuture::from(pointer.json()?).await?,
             None => crate::feed::read_json(self.storage, "state/published.json".into()).await?,
@@ -308,7 +321,7 @@ impl PublicRouter<'_> {
                 Reflect::set(&published, &"siteIconSize".into(), &size)?;
             }
         }
-        if cached.is_none() && published.is_truthy() {
+        if !revalidate && cached.is_none() && published.is_truthy() {
             let headers = Headers::new()?;
             headers.set("Content-Type", "application/json")?;
             let response = string_response(
@@ -370,7 +383,7 @@ impl PublicRouter<'_> {
                 crate::public_etag(
                     &url.origin(),
                     &url.pathname(),
-                    &etag,
+                    &format!("{etag}:{analytics}"),
                     release.site_icon,
                     self.config.template_version,
                     self.config.response_version,
@@ -382,16 +395,22 @@ impl PublicRouter<'_> {
             let headers = Headers::new()?;
             headers.set("Content-Type", crate::page_rendering::public_type(key))?;
             headers.set("ETag", &etag)?;
-            if head && key != "404.html" && not_modified(self.request, Some(&etag))? {
+            if key.ends_with(".html") && key != "404.html" {
+                headers.set("X-CloudInk-ETag", &etag)?;
+            }
+            let body = (!head)
+                .then(|| property(&object, "body"))
+                .and_then(as_stream);
+            if key != "404.html" && not_modified(self.request, Some(&etag))? {
+                if let Some(body) = body {
+                    let _ = JsFuture::from(body.cancel()).await;
+                }
                 return Ok(Some(protect(
                     &stream_response(None, 304, &headers)?,
                     analytics,
                     REVALIDATE,
                 )?));
             }
-            let body = (!head)
-                .then(|| property(&object, "body"))
-                .and_then(as_stream);
             let status = if key == "404.html" { 404 } else { 200 };
             let html = self
                 .render_html(
@@ -401,12 +420,7 @@ impl PublicRouter<'_> {
                     release.icon,
                 )
                 .await?;
-            let policy = if key == "manifest.webmanifest" {
-                ASSET_CACHE
-            } else {
-                REVALIDATE
-            };
-            let response = protect(&html, analytics, policy)?;
+            let response = protect(&html, analytics, REVALIDATE)?;
             if !head {
                 cache::write(self.ctx, page_key, &response, PAGE_TTL)?;
             }
@@ -418,7 +432,7 @@ impl PublicRouter<'_> {
         }
         if key == "manifest.webmanifest" {
             return self
-                .static_asset("/manifest.webmanifest", 200, false, ASSET_CACHE)
+                .static_asset("/manifest.webmanifest", 200, false, REVALIDATE)
                 .await
                 .map(Some);
         }

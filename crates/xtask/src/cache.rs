@@ -46,6 +46,10 @@ impl Artifact {
                 ] {
                     ensure!(directory.join(file).is_file(), "cache is missing {file}");
                 }
+                for asset in crate::admin::BROWSER_WASM_ASSETS {
+                    let file = directory.join("web-public").join(asset);
+                    ensure!(file.is_file(), "cache is missing {asset}");
+                }
             }
             Self::WorkerBuild => {
                 for name in ["worker-build", "worker-codegen"] {

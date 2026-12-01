@@ -54,6 +54,7 @@ cargo xtask dev
 npm run format:check
 npm run format:ui:check
 npm run check
+node --test scripts/reader-cache.test.mjs
 cargo test --workspace --locked
 cargo test --manifest-path crates/xtask/Cargo.toml --locked
 cargo fmt --all -- --check
@@ -143,6 +144,8 @@ Markdown 公式预处理使用现有 pulldown-cmark 的源位置识别代码范�
 代码高亮仅在需要时加载；KaTeX 样式与字体由本站提供。Swup 在内容切换前准备目标页面及必要资源，成功后同步标题、canonical、Open Graph、Twitter 与 JSON-LD；失败保留当前内容，过期响应不得替换新页面。
 
 搜索引擎元信息根据请求域名生成，支持 workers.dev 和自定义域名。站点地图只列出公开页面，404 标记 noindex，后台和草稿不进入收录。ETag 包含渲染版本、域名与路径。
+
+读者打开页面、站内跳转或使用搜索时先校验所请求的内容和资源。导航和显式校验请求直接读取 R2 的发布指针，未变化的页面可用 ETag 返回 304。网络无法连接时，Service Worker 继续提供上次成功读取的离线副本。浏览器排版引擎由静态资源通道提供，首次使用预览、导入或发布时按需加载。
 
 ## 修改原则
 

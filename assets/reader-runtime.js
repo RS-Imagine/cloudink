@@ -4,7 +4,6 @@
   let highlighter = null;
   let retryMathFonts = false;
   const path = '/reader-assets/';
-  const ARTICLE_PAGE = /^\/posts\/[A-Za-z0-9_-]{1,100}(?:\/|\/index\.html)?$/;
   function feedback(id) {
     let node = document.getElementById(id);
     if (node) return node;
@@ -560,9 +559,7 @@
       skeletonTimer = 0,
       revealTimer = 0,
       skeletonActive = false,
-      hoverTimer = 0,
-      idleHandle = 0,
-      activePrefetches = 0;
+      hoverTimer = 0;
     const inflight = new Map();
     const MAX_PREFETCHES = 2;
     const SKELETON_DELAY = 120;
@@ -627,30 +624,22 @@
       clearTimeout(hoverTimer);
       hoverTimer = 0;
     };
-    const cancelIdle = () => {
-      if (!idleHandle) return;
-      if (typeof globalThis.cancelIdleCallback === 'function')
-        globalThis.cancelIdleCallback(idleHandle);
-      else clearTimeout(idleHandle);
-      idleHandle = 0;
-    };
-    function prefetch(targetUrl, { warmCode = false } = {}) {
+    function prefetch(targetUrl) {
       if (
         !targetUrl ||
         !canPrefetch() ||
-        activePrefetches >= MAX_PREFETCHES ||
-        swup.cache.has(targetUrl) ||
+        inflight.size >= MAX_PREFETCHES ||
         inflight.has(targetUrl) ||
         typeof globalThis.fetch !== 'function'
       )
         return null;
       const abort = new AbortController();
       const timer = setTimeout(() => abort.abort(), 8000);
-      activePrefetches++;
       const promise = (async () => {
         try {
           const response = await fetch(targetUrl, {
             method: 'GET',
+            cache: 'no-cache',
             headers: { ...(swup.options?.requestHeaders || {}), Purpose: 'prefetch' },
             signal: abort.signal,
             priority: 'low',
@@ -663,69 +652,18 @@
           if (finalUrl.origin !== location.origin) return null;
           const html = await response.text();
           if (!html.includes('id="swup"')) return null;
-          const resolved = finalUrl.pathname + finalUrl.search;
-          const page = {
-            url: resolved,
-            html,
-            cacheable:
-              !ARTICLE_PAGE.test(finalUrl.pathname) &&
-              !response.headers.has('X-CloudInk-Opening-Refresh'),
-          };
-          if (resolved === targetUrl && page.cacheable) swup.cache.set(resolved, page);
-          if (
-            warmCode &&
-            (html.includes('data-reader-style="code"') || /<pre[^>]*>\s*<code/i.test(html))
-          )
+          if (html.includes('data-reader-style="code"') || /<pre[^>]*>\s*<code/i.test(html))
             void stylesheet('code').catch(() => {});
-          return page;
+          return { url: finalUrl.pathname + finalUrl.search, html };
         } catch {
           return null;
         } finally {
           clearTimeout(timer);
-          activePrefetches--;
-          if (inflight.get(targetUrl)?.promise === promise) inflight.delete(targetUrl);
+          inflight.delete(targetUrl);
         }
       })();
-      inflight.set(targetUrl, { promise, abort });
+      inflight.set(targetUrl, promise);
       return promise;
-    }
-    function scheduleIdleWarmup() {
-      if (typeof document.querySelectorAll !== 'function' || !canPrefetch()) return;
-      cancelIdle();
-      const run = async () => {
-        idleHandle = 0;
-        if (!canPrefetch() || document.hidden || pending) return;
-        const candidates = [];
-        const add = (el) => {
-          if (!el || el.id?.startsWith('reader-link-')) return;
-          const url = prefetchUrl(el);
-          if (url && !candidates.includes(url) && !swup.cache.has(url)) candidates.push(url);
-        };
-        document
-          .querySelectorAll(
-            '[data-reader-nav="shorts"],[data-reader-nav="posts"],.blog-note a[href^="/shorts/"]',
-          )
-          .forEach(add);
-        let posts = 0;
-        for (const el of document.querySelectorAll(
-          '.home-card h2 a[href^="/posts/"],.home-card h3 a[href^="/posts/"],.post-index-list a[href^="/posts/"]',
-        )) {
-          if (posts >= 3) break;
-          const before = candidates.length;
-          add(el);
-          if (candidates.length > before) posts++;
-        }
-        // Fetch up to MAX_PREFETCHES routes in parallel instead of serializing with artificial delays.
-        for (let i = 0; i < candidates.length; i += MAX_PREFETCHES) {
-          if (!canPrefetch() || document.hidden || pending) break;
-          const batch = candidates.slice(i, i + MAX_PREFETCHES);
-          await Promise.all(batch.map((url) => prefetch(url, { warmCode: false })));
-        }
-      };
-      idleHandle =
-        typeof globalThis.requestIdleCallback === 'function'
-          ? globalThis.requestIdleCallback(() => void run(), { timeout: 1500 })
-          : setTimeout(() => void run(), 300);
     }
     if (typeof document.addEventListener === 'function') {
       const scheduleIntent = (event, delay) => {
@@ -734,12 +672,12 @@
         if (!url) return;
         cancelHover();
         if (delay <= 0) {
-          void prefetch(url, { warmCode: true });
+          void prefetch(url);
           return;
         }
         hoverTimer = setTimeout(() => {
           hoverTimer = 0;
-          void prefetch(url, { warmCode: true });
+          void prefetch(url);
         }, delay);
       };
       document.addEventListener(
@@ -766,29 +704,17 @@
     const perform = swup.performNavigation.bind(swup);
     swup.performNavigation = async (visit, options = {}) => {
       cancelHover();
-      cancelIdle();
       controller?.abort();
       controller = new AbortController();
       const current = controller;
       pending = visit;
       clear();
-      const cache = options.cache;
-      if (cache !== undefined) {
-        visit.cache.read = typeof cache === 'object' ? (cache.read ?? visit.cache.read) : !!cache;
-        visit.cache.write =
-          typeof cache === 'object' ? (cache.write ?? visit.cache.write) : !!cache;
-      }
-      const articleVisit = ARTICLE_PAGE.test(new URL(visit.to.url, location.href).pathname);
-      let page = visit.cache.read && !articleVisit ? swup.cache.get(visit.to.url) : null;
-      if (!page) {
-        skeletonTimer = setTimeout(() => {
-          if (pending === visit) showSkeleton(visit.to.url);
-        }, SKELETON_DELAY);
-        delayed = setTimeout(() => {
-          if (pending === visit)
-            show('reader-navigation-status', '正在打开文章，当前内容仍可阅读…');
-        }, 500);
-      }
+      skeletonTimer = setTimeout(() => {
+        if (pending === visit) showSkeleton(visit.to.url);
+      }, SKELETON_DELAY);
+      delayed = setTimeout(() => {
+        if (pending === visit) show('reader-navigation-status', '正在打开文章，当前内容仍可阅读…');
+      }, 500);
       document.getElementById?.('swup')?.setAttribute('aria-busy', 'true');
       const timeout = setTimeout(() => current.abort(), 12000);
       const target = visit.to.url + (visit.to.hash || '');
@@ -798,11 +724,14 @@
         else location.assign(target);
       };
       try {
-        if (!page && visit.cache.read && inflight.has(visit.to.url))
-          page = await untilAbort(inflight.get(visit.to.url).promise, current.signal);
+        // A completed prefetch can be older than the next publication.
+        const skipPrefetch = options.cache === false || options.cache?.read === false;
+        const pendingRequest = skipPrefetch ? null : inflight.get(visit.to.url);
+        let page = pendingRequest ? await untilAbort(pendingRequest, current.signal) : null;
         if (!page) {
           const response = await fetch(visit.to.url, {
             method: options.method || 'GET',
+            cache: 'no-cache',
             body: options.body,
             headers: { ...swup.options.requestHeaders, ...options.headers },
             signal: current.signal,
@@ -822,10 +751,6 @@
           page = {
             url: url.pathname + url.search,
             html: await response.text(),
-            cacheable:
-              response.ok &&
-              !ARTICLE_PAGE.test(url.pathname) &&
-              !response.headers.has('X-CloudInk-Opening-Refresh'),
           };
         }
         const doc = new DOMParser().parseFromString(page.html, 'text/html');
@@ -843,8 +768,6 @@
         }
         await untilAbort(prepare(doc, true), current.signal);
         if (pending !== visit || current.signal.aborted) throw new Error('请求已中断。');
-        if (visit.cache.write && page.cacheable !== false && page.url === visit.to.url)
-          swup.cache.set(page.url, page);
         clearTimeout(skeletonTimer);
         skeletonTimer = 0;
         clearTimeout(delayed);
@@ -875,7 +798,7 @@
           navigator.onLine
             ? '打开失败，当前文章已保留。可以重试或使用普通方式打开。'
             : '网络已断开，当前文章已保留；联网后可重试。',
-          () => swup.navigate(target, { cache: { read: false, write: true } }),
+          () => swup.navigate(target, { cache: false }),
           target,
         );
         visit.trigger.el?.focus({ preventScroll: true });
@@ -891,7 +814,6 @@
     swup.hooks.on('page:view', (visit) => {
       if (swup.visit.id === visit.id && visit.meta.readerHead) applyMetadata(visit.meta.readerHead);
       clear(Boolean(visit.meta?.hadSkeleton));
-      scheduleIdleWarmup();
     });
     swup.hooks.on('visit:abort', (visit) => {
       if (pending === visit) {
@@ -907,7 +829,6 @@
       if (node && !node.hidden && node.querySelector('button'))
         node.firstChild.textContent = '网络已恢复，可以重试打开文章。';
     });
-    scheduleIdleWarmup();
   }
   const SHORTS_BATCH_SIZE = 3;
   const SHORTS_PEEK_MAX_HEIGHT = 120;

@@ -94,7 +94,6 @@ const bootCloudInkClient = () => {
   let closeArticleContents = null;
   let searchIndex = null;
   let searchLoading = null;
-  let loadPublicIndex = async () => null;
 
   if (searchBtn && searchModal) {
     const nativeSearch = typeof searchModal.showModal === 'function';
@@ -223,6 +222,7 @@ const bootCloudInkClient = () => {
           const timeout = setTimeout(() => controller.abort(), 15000);
           try {
             const response = await fetch('/search_index.json', {
+              cache: 'no-cache',
               signal: controller.signal,
             });
             if (!response.ok) throw new Error('Search index unavailable');
@@ -249,10 +249,6 @@ const bootCloudInkClient = () => {
         })();
       return searchLoading;
     };
-    loadPublicIndex = async () => {
-      if (!searchIndex) await loadSearch();
-      return searchIndex;
-    };
     const openSearch = async () => {
       searchReturnFocus = true;
       closeArticleContents?.();
@@ -266,12 +262,11 @@ const bootCloudInkClient = () => {
         else if (!searchModal.open) searchModal.showModal();
       }
       searchInput.focus({ preventScroll: true });
-      if (!searchIndex) searchError = false;
+      searchIndex = null;
+      searchError = false;
       renderSearch();
-      if (!searchIndex) {
-        await loadSearch();
-        if (searchModal.classList.contains('active')) renderSearch();
-      }
+      await loadSearch();
+      if (searchModal.classList.contains('active')) renderSearch();
     };
     const warmSearch = () => {
       if (!searchIndex && !searchLoading && !navigator.connection?.saveData) void loadSearch();
@@ -407,6 +402,7 @@ const bootCloudInkClient = () => {
           items = await loadFilteredPage(Math.floor(end / batchSize) + 1);
         } else {
           const response = await fetch(target, {
+            cache: 'no-cache',
             headers: {
               Accept: 'text/html',
               'X-CloudInk-List-Revision': host.dataset.postRevision || '',
@@ -553,7 +549,7 @@ const bootCloudInkClient = () => {
         ? normalizePath(nextPageForRendered())
         : normalizePath(nextLink?.getAttribute('href') || nextPageForRendered());
     const bufferedCards = [];
-    const prefetchedBatches = new Map();
+    const pendingBatches = new Map();
     const activeSprings = new Set();
     const hasIntersectionObserver = 'IntersectionObserver' in window;
     let loading = false,
@@ -742,7 +738,7 @@ const bootCloudInkClient = () => {
       if (
         loadFilteredPage ||
         !nextUrl ||
-        prefetchedBatches.has(nextUrl) ||
+        pendingBatches.has(nextUrl) ||
         loading ||
         disposed ||
         refreshRequired ||
@@ -750,7 +746,13 @@ const bootCloudInkClient = () => {
       )
         return;
       const targetPath = nextUrl;
-      const pending = fetch(targetPath, { headers: batchHeaders })
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 12000);
+      const pending = fetch(targetPath, {
+        cache: 'no-cache',
+        headers: batchHeaders,
+        signal: controller.signal,
+      })
         .then(async (response) => {
           if (!response.ok || new URL(response.url).origin !== location.origin) {
             await response.body?.cancel();
@@ -758,11 +760,12 @@ const bootCloudInkClient = () => {
           }
           return response.text();
         })
-        .catch(() => {
-          prefetchedBatches.delete(targetPath);
-          return null;
+        .catch(() => null)
+        .finally(() => {
+          clearTimeout(timeout);
+          pendingBatches.delete(targetPath);
         });
-      prefetchedBatches.set(targetPath, pending);
+      pendingBatches.set(targetPath, pending);
     };
 
     const acceptBatch = (incoming, following) => {
@@ -790,8 +793,7 @@ const bootCloudInkClient = () => {
         const following = page * batchSize < total ? listRoot + 'page/' + (page + 1) + '/' : '';
         return acceptBatch(incoming, following);
       }
-      const prefetched = prefetchedBatches.get(targetPath);
-      prefetchedBatches.delete(targetPath);
+      const prefetched = pendingBatches.get(targetPath);
       let html = prefetched ? await prefetched : null;
       if (disposed || !host.isConnected) return false;
       if (html === null) {
@@ -799,6 +801,7 @@ const bootCloudInkClient = () => {
         const timeout = setTimeout(() => request?.abort(), 12000);
         try {
           const response = await fetch(targetPath, {
+            cache: 'no-cache',
             headers: batchHeaders,
             signal: request.signal,
           });
@@ -1932,9 +1935,8 @@ const bootCloudInkClient = () => {
             throw new Error(unavailable);
           return catalog;
         })
-        .catch((error) => {
+        .finally(() => {
           catalogRequest = null;
-          throw error;
         });
       return catalogRequest;
     };
@@ -1949,10 +1951,7 @@ const bootCloudInkClient = () => {
           .then(async (response) => {
             const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
             const layout = doc.querySelector(hostSelector);
-            if (layout?.dataset[revisionKey] !== revision) {
-              catalogRequest = null;
-              throw new Error(changed);
-            }
+            if (layout?.dataset[revisionKey] !== revision) throw new Error(changed);
             return new Map(
               [...layout.querySelectorAll(itemSelector)].map((card) => [itemId(card), card]),
             );
@@ -3108,7 +3107,7 @@ const bootCloudInkClient = () => {
   }
   if ('serviceWorker' in navigator && !location.pathname.startsWith('/admin')) {
     const registerServiceWorker = () => {
-      navigator.serviceWorker.register('/sw.js').catch(() => {});
+      navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).catch(() => {});
     };
     if (document.readyState === 'complete') registerServiceWorker();
     else window.addEventListener('load', registerServiceWorker, { once: true });
