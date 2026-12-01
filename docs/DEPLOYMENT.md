@@ -14,7 +14,9 @@
 
 部署页面会要求 `SETUP_TOKEN`：填写一个自己保管的 16–128 字符私密口令。建议使用密码管理器生成。它作为 Cloudflare 加密 Secret 保存，不放进 GitHub，也不用添加到 Builds 环境变量。
 
-根目录保持 `/`。在 Workers Builds 中，构建命令填 `bash scripts/build-web.sh`，部署命令填 `npm exec --yes --package=wrangler@4.169.1 -- wrangler deploy`。添加构建变量 `SKIP_DEPENDENCY_INSTALL=1` 即可跳过平台的 npm 依赖安装。部署按钮保留 `npm run build` 与 `npm run deploy` 两个兼容入口。
+根目录保持 `/`。在 Workers Builds 中，构建命令填 `bash scripts/build-web.sh`，部署命令填 `npm run deploy`。部署按钮可使用 `npm run build` 与 `npm run deploy`。部署脚本会调用固定版本的 Wrangler，因此可以通过构建变量 `SKIP_DEPENDENCY_INSTALL=1` 跳过平台的 npm 依赖安装。
+
+`wrangler.jsonc` 使用 `no_bundle` 直接上传 Rust 构建生成的入口和 WASM。Workers Builds 的构建命令负责编译与资源打包。
 
 点击部署，等待 Cloudflare 显示成功。首次构建会安装 Rust 工具链、编译 WASM 和后台，耗时取决于构建环境。
 
