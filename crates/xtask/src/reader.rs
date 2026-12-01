@@ -1,7 +1,9 @@
 use crate::bundle::{Bundler, Source, gzip_size};
+use crate::vendor::hex;
 use anyhow::{Context, Result, ensure};
 use regex::{Captures, Regex};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::fmt::Write;
 use std::fs;
 use std::io::ErrorKind;
@@ -16,29 +18,30 @@ const HEADERS: &str = concat!(
     "/favicon.svg\n  X-Content-Type-Options: nosniff\n  Content-Security-Policy: sandbox; default-src 'none'\n",
     "/manifest.webmanifest\n  X-Content-Type-Options: nosniff\n  Content-Type: application/manifest+json; charset=utf-8\n",
     "/sw.js\n  X-Content-Type-Options: nosniff\n  Content-Type: application/javascript; charset=utf-8\n  Cache-Control: public, max-age=0, must-revalidate\n",
-    "/reader-assets/*\n  X-Content-Type-Options: nosniff\n",
+    "/blog_wasm.js\n  X-Content-Type-Options: nosniff\n  Content-Type: text/javascript; charset=utf-8\n  Cache-Control: public, max-age=0, must-revalidate\n",
+    "/blog_wasm_bg.wasm\n  X-Content-Type-Options: nosniff\n  Content-Type: application/wasm\n  Cache-Control: public, max-age=0, must-revalidate\n",
+    "/reader-assets/*\n  X-Content-Type-Options: nosniff\n  Cache-Control: public, max-age=0, must-revalidate\n",
 );
 
-pub fn seed(content: &Path, output: &Path) -> Result<()> {
-    // The template build uses a synthetic site in its own working directory.
-    for path in [content, output] {
-        if let Err(error) = fs::remove_dir_all(path)
-            && error.kind() != ErrorKind::NotFound
-        {
-            return Err(error).with_context(|| format!("clear {}", path.display()));
-        }
+pub fn seed(root: &Path, wasm: &Path, output: &Path) -> Result<()> {
+    if let Err(error) = fs::remove_dir_all(output)
+        && error.kind() != ErrorKind::NotFound
+    {
+        return Err(error).with_context(|| format!("clear {}", output.display()));
     }
-    fs::create_dir_all(content)?;
-    fs::write(
-        content.join("site.toml"),
-        concat!(
-            "title = \"CloudInk\"\nsubtitle = \"记录所见，整理所想\"\nauthor = \"CloudInk\"\n",
-            "description = \"使用后台设置你的博客，开始第一篇文章。\"\n",
-        ),
+    crate::run(
+        std::process::Command::new("node")
+            .current_dir(root)
+            .arg("scripts/render-seed.mjs")
+            .arg(wasm)
+            .arg(output),
     )?;
-    fs::write(
-        content.join("about.md"),
-        "+++\ntitle = \"About\"\n+++\n\nWelcome to my blog.",
+    for asset in ["blog_wasm.js", "blog_wasm_bg.wasm"] {
+        fs::copy(wasm.join(asset), output.join(asset))?;
+    }
+    fs::copy(
+        root.join("assets/editorial-botanical.webp"),
+        output.join("editorial-botanical.webp"),
     )?;
     Ok(())
 }
@@ -102,7 +105,7 @@ pub fn bundle(
         &[],
     )?;
     let modules = vendor.join("node_modules");
-    editorial_fonts(&modules, &reader)?;
+    editorial_fonts(&modules, &reader, bundler)?;
     code_assets(&modules, &reader, bundler)?;
 
     for name in ["theme.js", "manifest.webmanifest", "sw.js"] {
@@ -145,7 +148,7 @@ fn styles(root: &Path, output: &Path, bundler: &Bundler) -> Result<()> {
     Ok(())
 }
 
-fn editorial_fonts(modules: &Path, reader: &Path) -> Result<()> {
+fn editorial_fonts(modules: &Path, reader: &Path, bundler: &Bundler) -> Result<()> {
     let sc = modules.join("@fontsource/noto-serif-sc");
     let latin = modules.join("@fontsource/noto-serif");
     let fonts = reader.join("fonts");
@@ -215,7 +218,19 @@ fn editorial_fonts(modules: &Path, reader: &Path) -> Result<()> {
             )?;
         }
     }
-    fs::write(reader.join("editorial-font.css"), stylesheet)?;
+    let mut font_files = fs::read_dir(&fonts)?.collect::<std::io::Result<Vec<_>>>()?;
+    font_files.sort_by_key(|file| file.file_name());
+    let mut version = Sha256::new();
+    for file in font_files {
+        version.update(file.file_name().as_encoded_bytes());
+        version.update(fs::read(file.path())?);
+    }
+    let version = hex(&version.finalize());
+    let stylesheet = stylesheet.replace(".woff2)", &format!(".woff2?v={})", &version[..16]));
+    fs::write(
+        reader.join("editorial-font.css"),
+        bundler.css(&stylesheet, BROWSER_TARGETS)?,
+    )?;
     let sc_license = fs::read_to_string(sc.join("LICENSE"))?;
     let latin_license = fs::read_to_string(latin.join("LICENSE"))?;
     fs::write(

@@ -10,7 +10,7 @@ use crate::config::Config;
 use crate::drafts::Kind;
 use crate::html_rewriter::JsResult;
 use crate::http::{self, error};
-use crate::public_cache::stream_response;
+use crate::public_cache::{REVALIDATE, stream_response};
 use crate::runtime::{json, json_object, property, read_json};
 use crate::{
     assets, auth, backup, backup_jobs, browser_publish, draft_listing, drafts, image, maintenance,
@@ -60,8 +60,13 @@ async fn route(
     if path == "/api/config" && request.method() == "GET" {
         return protect(config_response(url, storage).await?, false);
     }
-    if let Some(response) = assets::response(request, &path)? {
-        return protect(response, true);
+    let shell = path == assets::EDITOR_SHELL;
+    if request.method() == "GET" && (shell || assets::editor_route(&path)) {
+        if shell {
+            request.headers().delete("If-None-Match")?;
+            request.headers().delete("If-Modified-Since")?;
+        }
+        return protect(assets::fetch(env, request).await?, !shell);
     }
     if let Some(response) = auth::route(request, url, env, storage, config, &path).await? {
         return protect(response, false);
@@ -113,9 +118,7 @@ fn protect(response: Response, asset: bool) -> JsResult<Response> {
         "camera=(), microphone=(), geolocation=()",
     )?;
     headers.set("Content-Security-Policy", CSP)?;
-    if !asset {
-        headers.set("Cache-Control", "no-store")?;
-    }
+    headers.set("Cache-Control", if asset { REVALIDATE } else { "no-store" })?;
     stream_response(response.body().as_ref(), response.status(), &headers)
 }
 

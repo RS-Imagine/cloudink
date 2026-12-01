@@ -17,44 +17,111 @@ const HASH_HEADER: &str = "x-amz-meta-cloudink-sha256";
 #[derive(Clone, Copy)]
 pub enum Artifact {
     Frontend,
+    BrowserWasm,
+    Worker,
     WorkerBuild,
 }
 
 impl Artifact {
-    fn object(self) -> &'static str {
+    fn name(self) -> &'static str {
         match self {
-            Self::Frontend => "build-cache/frontend.tar.gz",
-            Self::WorkerBuild => "build-cache/worker-build.tar.gz",
+            Self::Frontend => "frontend",
+            Self::BrowserWasm => "browser-wasm",
+            Self::Worker => "worker",
+            Self::WorkerBuild => "worker-build",
         }
+    }
+
+    fn object(self) -> String {
+        format!("build-cache/{}.tar.gz", self.name())
     }
 
     fn directories(self) -> &'static [&'static str] {
         match self {
             Self::Frontend => &["web-public", "worker-assets"],
+            Self::BrowserWasm => &["browser-wasm"],
+            Self::Worker => &["reader-worker"],
             Self::WorkerBuild => &["worker-tools/bin"],
         }
     }
 
     fn validate(self, directory: &Path) -> Result<()> {
-        match self {
-            Self::Frontend => {
-                for file in [
-                    "web-public/index.html",
-                    "web-public/site.json",
-                    "worker-assets/assets.rs",
-                    "worker-assets/template-version",
-                ] {
-                    ensure!(directory.join(file).is_file(), "cache is missing {file}");
-                }
-            }
+        let files = match self {
+            Self::Frontend => &[
+                "web-public/index.html",
+                "web-public/__cloudink-admin/index.html",
+                "web-public/site.json",
+                "web-public/_headers",
+                "web-public/app.js",
+                "web-public/style.css",
+                "web-public/blog_wasm.js",
+                "web-public/blog_wasm_bg.wasm",
+                "worker-assets/editor-routes.rs",
+                "worker-assets/template-version",
+            ][..],
+            Self::BrowserWasm => &[
+                "browser-wasm/blog_wasm.js",
+                "browser-wasm/blog_wasm_bg.wasm",
+            ],
+            Self::Worker => &["reader-worker/index.js", "reader-worker/index_bg.wasm"],
             Self::WorkerBuild => {
-                for name in ["worker-build", "worker-codegen"] {
-                    let file = format!("worker-tools/bin/{name}{}", env::consts::EXE_SUFFIX);
+                for tool in ["worker-build", "worker-codegen"] {
+                    let file = format!("worker-tools/bin/{tool}{}", env::consts::EXE_SUFFIX);
                     ensure!(directory.join(&file).is_file(), "cache is missing {file}");
                 }
+                return Ok(());
             }
+        };
+        for file in files {
+            ensure!(directory.join(file).is_file(), "cache is missing {file}");
         }
         Ok(())
+    }
+
+    pub fn materialize(
+        self,
+        key: Result<String>,
+        work: &Path,
+        cache: Option<&Cache>,
+        build: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
+        let key = match key {
+            Ok(key) => key,
+            Err(error) => {
+                eprintln!("CloudInk {} cache disabled: {error:#}", self.name());
+                return build();
+            }
+        };
+        let stamp = work.join(format!(".{}.key", self.name()));
+        if let Ok(stored) = fs::read_to_string(&stamp)
+            && stored.lines().next() == Some(key.as_str())
+            && self
+                .local_stamp(&key, work)
+                .is_ok_and(|current| current == stored)
+        {
+            println!("CloudInk local cache hit: {}", self.name());
+            return Ok(());
+        }
+        match fs::remove_file(&stamp) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+        if !cache.is_some_and(|cache| cache.restore(self, &key, work)) {
+            build()?;
+            self.validate(work)?;
+            if let Some(cache) = cache {
+                cache.save(self, &key, work);
+            }
+        }
+        fs::write(stamp, self.local_stamp(&key, work)?)?;
+        Ok(())
+    }
+
+    fn local_stamp(self, key: &str, work: &Path) -> Result<String> {
+        self.validate(work)?;
+        let digest = fingerprint(work, self.name(), self.directories().iter().copied())?;
+        Ok(format!("{key}\n{digest}"))
     }
 }
 
@@ -296,37 +363,97 @@ fn unpack(artifact: Artifact, path: &Path, staging: &Path) -> Result<()> {
 }
 
 pub fn frontend_key(root: &Path) -> Result<String> {
+    fingerprint(
+        root,
+        "cloudink-frontend-v2",
+        BROWSER_WASM_INPUTS.iter().copied().chain([
+            "cloud-admin/src",
+            "cloud-admin/ui",
+            "cloud-admin/tsconfig.json",
+            "crates/xtask/src",
+            "scripts/render-seed.mjs",
+        ]),
+    )
+}
+
+const BROWSER_WASM_INPUTS: &[&str] = &[
+    ".cargo/config.toml",
+    "Cargo.toml",
+    "Cargo.lock",
+    "rust-toolchain.toml",
+    "assets",
+    "crates/blog-core/build.rs",
+    "crates/blog-core/Cargo.toml",
+    "crates/blog-core/src",
+    "crates/blog-wasm/Cargo.toml",
+    "crates/blog-wasm/src",
+    "crates/xtask/src/bundle.rs",
+    "crates/xtask/src/main.rs",
+    "crates/xtask/src/reader.rs",
+    "crates/xtask/vendor-lock.json",
+];
+
+pub fn browser_wasm_key(root: &Path) -> Result<String> {
+    fingerprint(
+        root,
+        "cloudink-browser-wasm-v1",
+        BROWSER_WASM_INPUTS.iter().copied(),
+    )
+}
+
+pub fn worker_key(root: &Path) -> Result<String> {
+    fingerprint(
+        root,
+        "cloudink-worker-v1",
+        [
+            ".cargo/config.toml",
+            "rust-toolchain.toml",
+            "crates/worker",
+            "crates/xtask/src/main.rs",
+            "build-work/worker-assets/editor-routes.rs",
+            "build-work/worker-assets/template-version",
+            "build-work/worker-versions.rs",
+        ],
+    )
+}
+
+fn fingerprint<'a>(
+    root: &Path,
+    revision: &str,
+    paths: impl IntoIterator<Item = &'a str>,
+) -> Result<String> {
     let mut files = Vec::new();
-    for file in [
-        ".cargo/config.toml",
-        "Cargo.toml",
-        "Cargo.lock",
-        "rust-toolchain.toml",
-        "assets",
-        "cloud-admin/src",
-        "cloud-admin/ui",
-        "cloud-admin/tsconfig.json",
-        "crates/blog-core/build.rs",
-        "crates/blog-core/Cargo.toml",
-        "crates/blog-core/src",
-        "crates/blog-wasm/Cargo.toml",
-        "crates/blog-wasm/src",
-        "crates/sitegen/Cargo.toml",
-        "crates/sitegen/src",
-        "crates/xtask/Cargo.toml",
-        "crates/xtask/Cargo.lock",
-        "crates/xtask/src",
-        "crates/xtask/vendor-lock.json",
-    ] {
+    for file in paths {
         frontend_files(root, Path::new(file), &mut files)?;
     }
     files.sort_unstable();
+    files.dedup();
     let mut digest = Sha256::new();
     digest.update(format!(
-        "cloudink-frontend-v1-{}-{}",
+        "{revision}-{}-{}",
         env::consts::OS,
         env::consts::ARCH
     ));
+    let mut flags: Vec<_> = env::vars_os()
+        .filter(|(key, _)| {
+            let key = key.to_string_lossy();
+            key.starts_with("RUST")
+                || key.starts_with("CARGO_PROFILE_")
+                || key.starts_with("CARGO_TARGET_")
+                || matches!(
+                    key.as_ref(),
+                    "CARGO_BUILD_TARGET" | "CARGO_BUILD_RUSTFLAGS" | "CARGO_ENCODED_RUSTFLAGS"
+                )
+        })
+        .collect();
+    flags.sort_unstable();
+    for (key, value) in flags {
+        for part in [key, value] {
+            let bytes = part.as_encoded_bytes();
+            digest.update((bytes.len() as u64).to_le_bytes());
+            digest.update(bytes);
+        }
+    }
     for file in files {
         let name = file.to_string_lossy().replace('\\', "/");
         let bytes = fs::read(root.join(file))?;
@@ -343,10 +470,11 @@ fn frontend_files(root: &Path, path: &Path, files: &mut Vec<PathBuf>) -> Result<
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or("");
-    if path.starts_with("cloud-admin")
-        && (path.starts_with("cloud-admin/ui/wasm")
-            || name.ends_with(".generated.js")
-            || name.ends_with(".generated.ts"))
+    if path == Path::new("crates/worker/target")
+        || (path.starts_with("cloud-admin")
+            && (path.starts_with("cloud-admin/ui/wasm")
+                || name.ends_with(".generated.js")
+                || name.ends_with(".generated.ts")))
     {
         return Ok(());
     }
@@ -366,6 +494,27 @@ fn frontend_files(root: &Path, path: &Path, files: &mut Vec<PathBuf>) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reuses_only_worker_outputs_matching_the_stamp() -> Result<()> {
+        let temporary = tempfile::tempdir()?;
+        let work = temporary.path();
+        let worker = work.join("reader-worker");
+        let build = |body| {
+            fs::create_dir_all(&worker)?;
+            fs::write(worker.join("index.js"), body)?;
+            fs::write(worker.join("index_bg.wasm"), "fixture")?;
+            Ok(())
+        };
+        let key = || Ok("worker-input".to_owned());
+        Artifact::Worker.materialize(key(), work, None, || build("original"))?;
+        Artifact::Worker
+            .materialize(key(), work, None, || panic!("same outputs must be reused"))?;
+        fs::write(worker.join("index.js"), "changed")?;
+        Artifact::Worker.materialize(key(), work, None, || build("rebuilt"))?;
+        assert_eq!(fs::read_to_string(worker.join("index.js"))?, "rebuilt");
+        Ok(())
+    }
 
     #[test]
     fn cache_restore_rejects_unrelated_files_and_links() -> Result<()> {

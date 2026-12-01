@@ -101,7 +101,13 @@ pub fn client_response(response: &Response, request: &Request, hit: bool) -> JsR
             "CloudInk; fwd=uri-miss"
         },
     )?;
-    if response.ok() && not_modified(request, headers.get("ETag")?.as_deref())? {
+    let etag = if let Some(validator) = headers.get("X-CloudInk-ETag")? {
+        headers.set("ETag", &validator)?;
+        Some(validator)
+    } else {
+        headers.get("ETag")?
+    };
+    if response.ok() && not_modified(request, etag.as_deref())? {
         return stream_response(None, 304, &headers);
     }
     let body = (request.method() != "HEAD")
@@ -111,6 +117,7 @@ pub fn client_response(response: &Response, request: &Request, hit: bool) -> JsR
 }
 
 pub fn not_modified(request: &Request, etag: Option<&str>) -> JsResult<bool> {
+    let etag = etag.map(|tag| tag.strip_prefix("W/").unwrap_or(tag));
     Ok(request
         .headers()
         .get("If-None-Match")?

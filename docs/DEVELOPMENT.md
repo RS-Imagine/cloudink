@@ -14,14 +14,14 @@ CloudInk 使用单个 Cloudflare Worker 和一个私有 R2 桶。Rust/WASM 负�
 - `assets`：正式前后台共用的主题、动效、图标与默认插画。
 - `scripts/build-web.sh` 是云端构建入口。
 
-构建需要 Rust 1.98.1。Wrangler 使用 Node.js 24。Rust 版本由 `rust-toolchain.toml` 固定，构建资源的下载地址与摘要在 `crates/xtask/vendor-lock.json` 中。
+构建需要 Rust 1.98.1、Node.js 24 和 curl。Rust 版本由 `rust-toolchain.toml` 固定，构建资源的下载地址与摘要在 `crates/xtask/vendor-lock.json` 中。
 
 ```bash
 cargo xtask build
 npm exec --yes --package=wrangler@4.169.1 -- wrangler deploy --dry-run --outdir build-work/deploy-check
 ```
 
-`cargo xtask build` 准备浏览器 Rust/WASM、前后台资源和 Worker 模块。它调用固定版本的 esbuild 命令行处理浏览器 JavaScript 和 CSS。Wrangler 根据根目录的 `wrangler.jsonc` 部署 workers-rs 生成的入口。
+`cargo xtask build` 准备浏览器 Rust/WASM、前后台资源和 Worker 模块。默认页面由同一份浏览器 WASM 生成，JavaScript 和 CSS 由固定版本的 esbuild 打包。重复构建时会校验并复用 `build-work` 中的产物。Wrangler 根据根目录的 `wrangler.jsonc` 部署 Worker 与静态资源。
 
 运行格式和类型检查前，安装根目录和编辑器的依赖。
 
@@ -54,6 +54,7 @@ cargo xtask dev
 npm run format:check
 npm run format:ui:check
 npm run check
+node --test scripts/reader-cache.test.mjs
 cargo test --workspace --locked
 cargo test --manifest-path crates/xtask/Cargo.toml --locked
 cargo fmt --all -- --check
@@ -143,6 +144,8 @@ Markdown 公式预处理使用现有 pulldown-cmark 的源位置识别代码范�
 代码高亮仅在需要时加载；KaTeX 样式与字体由本站提供。Swup 在内容切换前准备目标页面及必要资源，成功后同步标题、canonical、Open Graph、Twitter 与 JSON-LD；失败保留当前内容，过期响应不得替换新页面。
 
 搜索引擎元信息根据请求域名生成，支持 workers.dev 和自定义域名。站点地图只列出公开页面，404 标记 noindex，后台和草稿不进入收录。ETag 包含渲染版本、域名与路径。
+
+读者打开页面、站内跳转或使用搜索时先校验所请求的内容和资源。导航和显式校验请求直接读取 R2 的发布指针，未变化的页面可用 ETag 返回 304。网络无法连接时，Service Worker 继续提供上次成功读取的离线副本。后台界面由静态资源通道提供，排版引擎按需加载。
 
 ## 修改原则
 

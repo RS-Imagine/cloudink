@@ -14,7 +14,9 @@
 
 部署页面会要求 `SETUP_TOKEN`：填写一个自己保管的 16–128 字符私密口令。建议使用密码管理器生成。它作为 Cloudflare 加密 Secret 保存，不放进 GitHub，也不用添加到 Builds 环境变量。
 
-根目录保持 `/`。在 Workers Builds 中，构建命令填 `bash scripts/build-web.sh`，部署命令填 `npm exec --yes --package=wrangler@4.169.1 -- wrangler deploy`。添加构建变量 `SKIP_DEPENDENCY_INSTALL=1` 即可跳过平台的 npm 依赖安装。部署按钮保留 `npm run build` 与 `npm run deploy` 两个兼容入口。
+根目录保持 `/`。在 Workers Builds 中，构建命令填 `bash scripts/build-web.sh`，部署命令填 `npm run deploy`。部署按钮可使用 `npm run build` 与 `npm run deploy`。部署脚本会调用固定版本的 Wrangler，因此可以通过构建变量 `SKIP_DEPENDENCY_INSTALL=1` 跳过平台的 npm 依赖安装。
+
+`wrangler.jsonc` 使用 `no_bundle` 直接上传 Rust 构建生成的入口和 WASM。Workers Builds 的构建命令负责编译与资源打包。
 
 点击部署，等待 Cloudflare 显示成功。首次构建会安装 Rust 工具链、编译 WASM 和后台，耗时取决于构建环境。
 
@@ -35,7 +37,7 @@
 
 在 Worker 的 **Settings → Builds → Build watch paths** 保持 Include paths 为 `*`，将 `README.md` 和 `docs/*` 加到 Exclude paths。只修改说明的提交会跳过部署，包含其他文件改动的提交会照常触发。[Cloudflare 构建路径说明](https://developers.cloudflare.com/workers/ci-cd/builds/build-watch-paths/)
 
-可在 Workers Builds 的生产构建配置中启用 R2 缓存，复用 `STORAGE` 所用的私有桶。前端产物和打包工具各占用一个固定对象，单个压缩包上限为 16 MiB。
+可在 Workers Builds 的生产构建配置中启用 R2 缓存，复用 `STORAGE` 所用的私有桶。前端资源、浏览器 WASM、编译后的 Worker 和打包工具各占用一个固定对象，单个压缩包上限为 16 MiB。
 
 | 构建变量                              | 值                                           |
 | ------------------------------------- | -------------------------------------------- |
@@ -47,7 +49,7 @@
 
 缓存凭据供受信任的生产构建使用。短期凭据可将权限限定为对 `build-cache/` 前缀的 `GetObject` 和 `PutObject`，并在到期前更新。普通 R2 写入令牌的范围是所选桶。[R2 访问令牌](https://developers.cloudflare.com/r2/api/tokens/) · [R2 短期凭据](https://developers.cloudflare.com/r2/api/s3/temporary-credentials/)
 
-生产构建校验前端源码指纹、工具版本和压缩包摘要。只改后端时复用前端产物，并重新计算当前 Worker 的缓存版本。缓存缺失、失效或连接失败时直接构建，成功后覆盖需要更新的缓存。首次启用会先完整构建并填充缓存。
+生产构建校验源码指纹、工具版本和压缩包摘要。只改后台界面时可以复用两份 WASM 产物。只改后端时复用前端资源。缓存缺失、失效或连接失败时重新构建相应产物。首次启用会先完整构建并填充缓存。
 
 ## 日常只使用后台
 

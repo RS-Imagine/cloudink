@@ -4,7 +4,7 @@
   "packageManager": "npm@10.9.11",
   "scripts": {
     "build": "bash scripts/build-web.sh",
-    "deploy": "wrangler deploy",
+    "deploy": "npm exec --yes --package=wrangler@4.169.1 -- wrangler deploy",
     "check": "npm --prefix cloud-admin run check",
     "format": "prettier --write cloud-admin/src cloud-admin/ui README.md docs/DEPLOYMENT.md docs/DEVELOPMENT.md package.json cloud-admin/package.json wrangler.jsonc .prettierrc.json",
     "format:check": "prettier --check cloud-admin/src cloud-admin/ui README.md docs/DEPLOYMENT.md docs/DEVELOPMENT.md package.json cloud-admin/package.json wrangler.jsonc .prettierrc.json",
