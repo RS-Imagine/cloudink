@@ -38,6 +38,19 @@ button.primary:not(:disabled):hover,
 button.primary:not(:disabled):active {
   background: var(--ci-primary-strong);
 }
+button.destructive {
+  border-color: var(--ci-error);
+  background: var(--ci-error-container);
+  color: var(--ci-error);
+}
+button.destructive:not(:disabled):hover {
+  background: var(--ci-error-container);
+  background: color-mix(in srgb, var(--ci-error-container), var(--ci-error) 6%);
+}
+button.destructive:not(:disabled):active {
+  background: var(--ci-error-container);
+  background: color-mix(in srgb, var(--ci-error-container), var(--ci-error) 12%);
+}
 button:disabled {
   opacity: var(--ci-state-disabled-opacity);
   cursor: not-allowed;
@@ -93,14 +106,14 @@ details[open] > summary.plain-button::after {
 input:not([type='checkbox']):not([type='radio']),
 textarea,
 select {
-  border-color: var(--ci-outline);
+  border-color: var(--ci-control-outline);
   border-radius: var(--ci-radius-md);
   background: var(--ci-surface);
   color: var(--ci-text);
 }
 select {
   min-height: 44px;
-  border: 1px solid var(--ci-outline);
+  border: 1px solid var(--ci-control-outline);
   padding: 8px 12px;
   max-width: 100%;
 }
@@ -253,6 +266,7 @@ select:disabled {
   cursor: not-allowed;
 }
 [aria-invalid='true'] {
+  --ci-control-outline: var(--ci-error);
   border-color: var(--ci-error);
 }
 button.danger:not(:disabled):hover {

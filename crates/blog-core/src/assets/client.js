@@ -99,7 +99,7 @@ const bootCloudInkClient = () => {
     const nativeSearch = typeof searchModal.showModal === 'function';
     let searchOverflow = null;
     let searchError = false;
-    let searchReturnFocus = true;
+    let searchOpener = null;
     let searchStatus = document.getElementById('search-status');
     if (!searchStatus) {
       searchStatus = document.createElement('p');
@@ -115,13 +115,22 @@ const bootCloudInkClient = () => {
       searchModal.inert = true;
       if (searchOverflow !== null) document.body.style.overflow = searchOverflow;
       searchOverflow = null;
-      if (searchReturnFocus) searchBtn.focus({ preventScroll: true });
+      const opener = searchOpener;
+      searchOpener = null;
+      if (!opener) return;
+      if (
+        opener.isConnected &&
+        !opener.closest('[hidden],[inert]') &&
+        opener.getClientRects().length
+      )
+        opener.focus({ preventScroll: true });
+      if (document.activeElement !== opener) searchBtn.focus({ preventScroll: true });
     };
     const closeSearch = (immediate = false) => {
-      if (!searchModal.classList.contains('active')) return;
+      if (immediate) searchOpener = null;
+      if (!searchModal.classList.contains('active') && !(nativeSearch && searchModal.open)) return;
       searchModal.style.transition = 'none';
       searchModal.classList.remove('active');
-      if (immediate) searchReturnFocus = false;
       if (nativeSearch && searchModal.open) {
         if (motion && !immediate) motion.closeDialog(searchModal);
         else searchModal.close();
@@ -249,8 +258,12 @@ const bootCloudInkClient = () => {
         })();
       return searchLoading;
     };
-    const openSearch = async () => {
-      searchReturnFocus = true;
+    const openSearch = async (opener = document.activeElement) => {
+      if (!searchModal.classList.contains('active'))
+        searchOpener =
+          !opener || opener === document.body || opener === document.documentElement
+            ? searchBtn
+            : opener;
       closeArticleContents?.();
       searchModal.inert = false;
       searchModal.setAttribute('aria-hidden', 'false');
@@ -273,7 +286,7 @@ const bootCloudInkClient = () => {
     };
     searchBtn.addEventListener('pointerenter', warmSearch, { passive: true });
     searchBtn.addEventListener('focus', warmSearch, { passive: true });
-    searchBtn.addEventListener('click', openSearch);
+    searchBtn.addEventListener('click', () => void openSearch(searchBtn));
     searchInput.addEventListener('input', renderSearch);
     searchResults.addEventListener('click', (event) => {
       if (event.target.closest('a[href]')) closeSearch(true);
@@ -2839,18 +2852,6 @@ const bootCloudInkClient = () => {
 
         const tocLinks = Array.from(tocContainer.querySelectorAll('.toc-link'));
         tocDrawerOverlay.addEventListener('click', requestTocClose);
-        function revealFocusedTocLink() {
-          const link = document.activeElement;
-          if (!tocContainer.classList.contains('drawer-open') || !tocLinks.includes(link)) return;
-          // Native focus scroll may count the part of a peeked sheet below the screen.
-          const sheet = tocContainer.getBoundingClientRect();
-          const top = sheet.top + (tocSheet?.handle.offsetHeight || 0);
-          const bottom = Math.min(sheet.bottom, innerHeight);
-          if (bottom <= top) return;
-          const bounds = link.getBoundingClientRect();
-          if (bounds.top < top) tocContainer.scrollTop += bounds.top - top;
-          else if (bounds.bottom > bottom) tocContainer.scrollTop += bounds.bottom - bottom;
-        }
         const tocKeyboard = (e) => {
           if (e.isComposing) return;
           if (e.key === 'Tab' && tocContainer.classList.contains('drawer-open')) {
@@ -2865,7 +2866,6 @@ const bootCloudInkClient = () => {
               e.preventDefault();
               first.focus({ preventScroll: true });
             }
-            requestAnimationFrame(revealFocusedTocLink);
           }
           if (e.key === 'Escape' && tocContainer.classList.contains('drawer-open')) {
             e.preventDefault();

@@ -724,11 +724,6 @@ body:has(dialog[open]) {
   border-radius: 12px;
   font: 600 14px/20px var(--ci-font-ui);
 }
-.confirmation-dialog .destructive {
-  background: var(--ci-error-container);
-  color: var(--ci-error);
-  border-color: var(--ci-error);
-}
 .image-preview-dialog .dialog-heading {
   gap: 24px;
   align-items: start;

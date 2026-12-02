@@ -472,6 +472,9 @@
             <button id="publish-post" class="primary">发布这篇</button>
           </div>
         </div>
+        <div id="editor-status-slot">
+          <p id="save-post-feedback" hidden="" aria-hidden="true"></p>
+        </div>
       </header>
       <main id="workspace" class="workspace" tabindex="-1" aria-labelledby="workspace-title">
         <div id="navigation-status" class="navigation-status" role="status" hidden=""></div>
@@ -483,8 +486,10 @@
             </div>
             <div id="manage-maintenance-slot" class="maintenance-slot">
               <div id="publishing-summary" class="publishing-summary">
-                <div id="publish-banner" class="publish-banner" hidden="" role="status"></div>
-                <button id="cancel-publish" hidden="">取消未完成的发布</button>
+                <div id="publication-status">
+                  <div id="publish-banner" class="publish-banner" hidden="" role="status"></div>
+                  <button id="cancel-publish" hidden="">取消未完成的发布</button>
+                </div>
                 <div class="template-maintenance" aria-label="网站排版">
                   <p id="template-status" role="status" hidden=""></p>
                   <button
@@ -1265,7 +1270,7 @@
                     aria-labelledby="site-icon-label"
                     aria-describedby="site-icon-help"
                   >
-                    <span id="site-icon-label">网站图标</span>
+                    <span id="site-icon-label" class="appearance-group-label">网站图标</span>
                     <div class="site-icon-controls">
                       <span class="site-icon-sample"
                         ><img
@@ -1304,7 +1309,10 @@
                     role="group"
                     aria-labelledby="home-illustration-label"
                   >
-                    <label id="home-illustration-label" for="home-illustration-mode"
+                    <label
+                      id="home-illustration-label"
+                      class="appearance-group-label"
+                      for="home-illustration-mode"
                       >首页插画</label
                     >
                     <select id="home-illustration-mode">
@@ -1344,7 +1352,7 @@
                     <p id="home-illustration-status" role="status" class="operation-feedback"></p>
                   </div>
                   <fieldset class="palette-picker" aria-describedby="palette-help">
-                    <legend>主题色</legend>
+                    <legend class="appearance-group-label">主题色</legend>
                     <div class="palette-options">
                       <label class="palette-choice" title="墨绿">
                         <input type="radio" name="themePalette" value="ink" aria-label="墨绿" />
@@ -1777,13 +1785,17 @@
       aria-describedby="markdown-import-help"
     >
       <div class="dialog-heading"><h2 id="markdown-import-title">导入 Markdown</h2></div>
-      <p id="markdown-import-help">
-        普通 Markdown
-        可直接导入，文章信息自动补齐。每个文件新建一篇草稿，不覆盖已有文章，也不会自动发布。开头的一级标题会移入标题栏。
-      </p>
-      <p id="markdown-import-status" role="status" aria-live="polite"></p>
-      <ol id="markdown-import-results" aria-label="逐文件导入结果"></ol>
-      <div class="form-actions"><button id="markdown-import-close" type="button">完成</button></div>
+      <div class="markdown-import-content">
+        <p id="markdown-import-help">
+          普通 Markdown
+          可直接导入，文章信息自动补齐。每个文件新建一篇草稿，不覆盖已有文章，也不会自动发布。开头的一级标题会移入标题栏。
+        </p>
+        <p id="markdown-import-status" role="status" aria-live="polite"></p>
+        <ol id="markdown-import-results" aria-label="逐文件导入结果" tabindex="0"></ol>
+      </div>
+      <div class="form-actions">
+        <button id="markdown-import-close" type="button" autofocus>完成</button>
+      </div>
     </dialog>
     <dialog
       id="draft-history-dialog"

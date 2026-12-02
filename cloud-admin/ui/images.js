@@ -385,13 +385,40 @@ export function configureImages({
       await action('image-library-upload', '正在上传…', async () => {
         await flush();
         let done = 0;
+        let failure = '';
+        let uncertain = false;
         for (const file of files) {
-          const body = await imageUploadForm(file);
-          await api('/api/upload', { method: 'POST', body });
+          let submitted = false;
+          try {
+            const body = await imageUploadForm(file);
+            submitted = true;
+            await api('/api/upload', { method: 'POST', body });
+          } catch (error) {
+            uncertain = submitted && !error.status;
+            failure = uncertain
+              ? `「${file.name}」的上传结果未确认，请在重试前核对图片库。`
+              : `「${file.name}」上传失败：${error.message}`;
+            break;
+          }
           status(`已上传 ${++done} / ${files.length} 张…`);
         }
-        await load();
-        notice(`已上传 ${done} 张图片，可复制链接或插入文章。`, 'success');
+        let refreshFailed = false;
+        if (done || uncertain) {
+          try {
+            await load();
+          } catch {
+            refreshFailed = true;
+          }
+        }
+        if (failure || refreshFailed) {
+          const skipped = files.length - done - Number(!!failure);
+          throw new Error(
+            `已确认上传 ${done} / ${files.length} 张。${failure}` +
+              (skipped ? `还有 ${skipped} 张未处理。` : '') +
+              (refreshFailed ? '图片列表暂时无法更新，请点击刷新。' : ''),
+          );
+        }
+        status(`已上传 ${done} 张图片，可复制链接或插入文章。`);
       });
     } finally {
       event.target.value = '';

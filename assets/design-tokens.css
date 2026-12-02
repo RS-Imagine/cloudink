@@ -62,6 +62,7 @@
   --ci-text: var(--ci-light-text);
   --ci-muted: var(--ci-light-muted);
   --ci-outline: var(--ci-light-outline);
+  --ci-control-outline: var(--ci-outline);
   --ci-divider: var(--ci-light-divider);
   --ci-primary: var(--ci-light-primary);
   --ci-on-primary: var(--ci-light-on-primary);

@@ -23,8 +23,10 @@ export function confirmAction(
   const trigger = document.activeElement;
   $('confirmation-title').textContent = title;
   $('confirmation-message').textContent = message;
-  $('confirmation-accept').textContent = accept;
-  $('confirmation-accept').classList.toggle('destructive', danger);
+  const acceptButton = $('confirmation-accept');
+  acceptButton.textContent = accept;
+  acceptButton.classList.toggle('primary', !danger);
+  acceptButton.classList.toggle('destructive', danger);
   confirmation.returnValue = '';
   return new Promise((resolve) => {
     confirmation.addEventListener(

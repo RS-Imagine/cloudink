@@ -1255,23 +1255,25 @@
 .reader-shell :is(.story-meta, .author-head, .reader-welcome) {
   overflow-wrap: anywhere;
 }
-.reader-shell .home-thumbnail,
-.reader-shell .home-illustration {
+.reader-shell .home-thumbnail {
   margin: 0;
   width: 100%;
   height: 100%;
   min-height: 100%;
 }
-.reader-shell .home-thumbnail img,
-.reader-shell .home-illustration img,
-.reader-shell .home-illustration svg {
+.reader-shell .home-thumbnail img {
   display: block;
   width: 100%;
   height: 100%;
   object-fit: cover;
 }
-.reader-shell .home-illustration img {
-  object-fit: contain;
+.reader-shell .home-illustration {
+  margin: var(--ci-space-4) 0 0;
+}
+.reader-shell .home-illustration :is(img, svg) {
+  display: block;
+  width: 100%;
+  height: auto;
 }
 .author-avatar {
   display: inline-grid;

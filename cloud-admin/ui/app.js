@@ -15,6 +15,8 @@ let postFilter = 'all',
   listRevision = 0,
   searchTimer;
 const SAVED_CLOUD_COPY = '已保存到云端';
+const DRAFT_CONFLICT =
+  '云端冲突，自动保存已暂停。请先下载原稿，再刷新页面，从文章列表打开云端版本并合并。';
 
 const keepOriginal = $('image-keep-original');
 try {
@@ -109,8 +111,7 @@ let csrf = '',
   conflict = false,
   savePromise = null,
   autosaveTimer = null,
-  previewTimer = null,
-  settingsEtag = null;
+  previewTimer = null;
 const articleCache = new Map(),
   articleRequests = new Map();
 let navigationVersion = 0,
@@ -202,19 +203,30 @@ function invalidatePreview(clear = false) {
 function disposePreview() {
   previewModule?.disposePreview();
 }
-let illustrationPicker, illustrationLoader, iconPicker;
-function loadIllustrationPicker() {
-  illustrationLoader ||= import('/home-illustration.js')
+let siteSettings, siteSettingsLoader;
+function loadSiteSettings() {
+  siteSettingsLoader ||= import('/home-illustration.js')
     .then((module) => {
-      illustrationPicker = module.configureHomeIllustration({ api, notice });
-      iconPicker = module.configureSiteIcon({ api, notice });
-      return illustrationPicker;
+      siteSettings = module.configureSiteSettings({
+        api,
+        action,
+        feedback,
+        confirmAction,
+        getSession: () => csrf,
+        illustrationPicker: module.configureHomeIllustration({ api, notice }),
+        iconPicker: module.configureSiteIcon({ api, notice }),
+        getAvatars: () => Object.fromEntries(authorAvatars),
+        loadAuthorAvatars,
+        avatarUpload: () => pendingAvatarUpload,
+        applySiteAppearance,
+        startPublish,
+      });
     })
     .catch(() => {
-      illustrationLoader = null;
+      siteSettingsLoader = null;
       throw new Error('网站设置组件暂时无法加载，请刷新后台后重试。');
     });
-  return illustrationLoader;
+  return siteSettingsLoader;
 }
 function siteIconMime(ext) {
   return (
@@ -295,6 +307,7 @@ function notice(message, tone = 'info') {
 }
 
 const operationAreas = {
+  'publish-post': 'publish-banner',
   'save-site': 'site-feedback',
   'publish-settings': 'site-feedback',
   'save-account': 'account-feedback',
@@ -306,26 +319,31 @@ const operationAreas = {
 async function action(id, label, work, success = '') {
   if (activeActions.has(id)) return;
   const button = $(id);
+  const wasDisabled = button.disabled;
   const area =
     operationAreas[id] ||
     (id === 'short-publish' || id.startsWith('short-publish-') ? 'short-operation-status' : null);
   activeActions.add(id);
   button.disabled = true;
   button.setAttribute('aria-busy', 'true');
+  if (id === 'publish-post') $('publish-banner').classList.remove('failed');
+  if (id === 'save-post') feedback('save-post-feedback', label, 'pending');
   feedback(area, label, 'pending');
   try {
-    await work();
+    if ((await work()) === false) return false;
     const message =
       success || (id === 'publish-settings' ? '发布请求已处理，请查看上方发布状态。' : undefined);
     feedback(area, message, 'success');
     if (success) notice(success, 'success');
   } catch (error) {
     feedback(area, error.message, 'error');
-    notice(error.message, 'error');
+    if (id === 'publish-post') $('publish-banner').classList.add('failed');
+    else notice(error.message, 'error');
   } finally {
     activeActions.delete(id);
     button.removeAttribute('aria-busy');
-    button.disabled = false;
+    button.disabled = wasDisabled;
+    if (id === 'save-post') feedback('save-post-feedback', '');
     publishingControls();
   }
 }
@@ -460,6 +478,8 @@ function showLogin({ focus = false } = {}) {
   pendingWorkspace = null;
   knownAuthors.clear();
   syncAuthorOptions();
+  siteSettings?.reset();
+  $('account-form').reset();
   loadAuthorAvatars(null);
   shell.close();
   $('studio-skip').hidden = true;
@@ -959,7 +979,7 @@ function changed() {
     void loadEditorTools()
       .then((mod) => mod.saveLocalSnapshot(slug, draft))
       .catch(() => {});
-  feedback('save-state', '有未保存的修改', 'pending');
+  if (!conflict) feedback('save-state', '有未保存的修改', 'pending');
   wordCount();
   clearTimeout(autosaveTimer);
   if (!conflict)
@@ -1001,7 +1021,7 @@ $('open-draft-history')?.addEventListener('click', () => {
 async function saveCurrent() {
   if (!doc || $('editor-view').hidden) return;
   clearTimeout(autosaveTimer);
-  if (conflict) throw new Error('当前内容与云端冲突，请先下载原稿，再重新打开文章。');
+  if (conflict) throw new Error(DRAFT_CONFLICT);
   if (savePromise) {
     await savePromise;
     if (dirty > savedVersion) return saveCurrent();
@@ -1038,12 +1058,11 @@ async function saveCurrent() {
       localSaved(captured, result);
     })
     .catch((error) => {
-      if (error.status === 409) conflict = true;
-      feedback(
-        'save-state',
-        error.status === 409 ? '版本冲突，请下载原稿后重新打开' : '保存失败，请重试',
-        'error',
-      );
+      if (error.status === 409) {
+        conflict = true;
+        error.message = DRAFT_CONFLICT;
+      }
+      feedback('save-state', conflict ? DRAFT_CONFLICT : '保存失败，请重试', 'error');
       throw error;
     })
     .finally(() => {
@@ -1170,6 +1189,7 @@ $('post-filters').addEventListener('click', (event) => {
 
 async function manualSave() {
   if (editorLocked) return;
+  if (conflict) return notice(DRAFT_CONFLICT, 'error');
   await action(
     'save-post',
     '正在保存…',
@@ -1188,7 +1208,7 @@ document.addEventListener('keydown', (e) => {
   }
 });
 window.addEventListener('beforeunload', (e) => {
-  if (dirty > savedVersion && doc) {
+  if ((dirty > savedVersion && doc) || (csrf && siteSettings?.dirty())) {
     e.preventDefault();
     e.returnValue = '';
   }
@@ -1669,44 +1689,30 @@ $('author-avatar-file').addEventListener('change', async (event) => {
   try {
     await upload;
   } catch (error) {
-    feedback('author-avatar-status', error.message, 'error');
+    if (avatars === authorAvatars) feedback('author-avatar-status', error.message, 'error');
   } finally {
     pendingAvatarUpload = null;
     renderAuthorAvatar();
   }
 });
 
-async function collectSiteSettings(form) {
-  await Promise.all([illustrationPicker?.ready(), iconPicker?.ready(), pendingAvatarUpload]);
-  return {
-    ...Object.fromEntries(new FormData(form)),
-    authorAvatars: Object.fromEntries(authorAvatars),
-  };
-}
-
 $('settings').addEventListener('click', async () => {
   if (editorLocked) return;
   const version = ++navigationVersion;
+  const session = csrf;
+  const requestedWithEtag = siteSettings?.etag;
   navigationStatus('正在加载设置…');
   try {
-    const [, data, homePicker] = await Promise.all([
+    const [, data] = await Promise.all([
       flush(),
       api('/api/settings'),
-      loadIllustrationPicker(),
+      loadSiteSettings(),
       loadBackup(),
     ]);
-    if (version !== navigationVersion) return;
-    settingsEtag = data.etag;
-    iconPicker?.load(data.site, { derivativesReady: data.siteIconDerivativesReady !== false });
-    homePicker.load(data.site);
-    loadAuthorAvatars(data.site);
-    $('site-form').elements.themePalette.value = data.site.themePalette || 'ink';
-    $('site-form').elements.readingFont.value = data.site.readingFont || 'serif';
-    applySiteAppearance(data.site);
-    for (const [key, value] of Object.entries(data.site))
-      if ($('site-form').elements[key]) $('site-form').elements[key].value = value;
-    for (const key of ['bigTitle', 'footer', 'clarityId', 'about'])
-      if (!data.site[key]) $('site-form').elements[key].value = '';
+    if (version !== navigationVersion || csrf !== session) return;
+    // A save or backup restore can finish while the settings read is pending.
+    if (requestedWithEtag === undefined || siteSettings.etag === requestedWithEtag)
+      siteSettings.receive(data);
     invalidatePreview();
     view('settings');
     void api('/api/maintenance')
@@ -1752,36 +1758,6 @@ $('settings').addEventListener('click', async () => {
     if (version === navigationVersion) navigationStatus();
   }
 });
-$('site-form').addEventListener('submit', (event) => {
-  event.preventDefault();
-  const form = event.currentTarget;
-  void action(
-    'save-site',
-    '正在保存…',
-    async () => {
-      const values = await collectSiteSettings(form);
-      const data = await api('/api/settings', {
-        method: 'PUT',
-        body: { site: values, etag: settingsEtag },
-      });
-      settingsEtag = data.etag;
-      applySiteAppearance(data.site);
-    },
-    '网站信息已保存，点击发布后上线。',
-  );
-});
-$('publish-settings').addEventListener('click', () =>
-  action('publish-settings', '正在提交发布…', async () => {
-    const values = await collectSiteSettings($('site-form'));
-    const saved = await api('/api/settings', {
-      method: 'PUT',
-      body: { site: values, etag: settingsEtag },
-    });
-    settingsEtag = saved.etag;
-    applySiteAppearance(saved.site);
-    await startPublish({ settings: true });
-  }),
-);
 $('logout').addEventListener('click', async () => {
   if (editorLocked || (shortTools && !(await shortTools.confirmDiscard()))) return;
   ++navigationVersion;
@@ -1792,8 +1768,6 @@ $('logout').addEventListener('click', async () => {
     doc = null;
     dirty = 0;
     savedVersion = 0;
-    iconPicker?.load(null);
-    illustrationPicker?.load(null);
     applySiteIcon(null);
     showLogin({ focus: true });
   } catch (error) {
@@ -1837,22 +1811,8 @@ function loadBackup() {
         notice,
         download,
         refresh,
-        getSettingsEtag: () => settingsEtag,
-        restored: (result) => {
-          settingsEtag = result.etag;
-          for (const input of $('site-form').querySelectorAll(
-            'input:not([type=radio]),textarea,select[name]',
-          ))
-            input.value = '';
-          $('site-form').elements.themePalette.value = result.site.themePalette || 'ink';
-          $('site-form').elements.readingFont.value = result.site.readingFont || 'serif';
-          iconPicker?.load(result.site);
-          illustrationPicker?.load(result.site);
-          loadAuthorAvatars(result.site);
-          applySiteAppearance(result.site);
-          for (const [key, value] of Object.entries(result.site))
-            if ($('site-form').elements[key]) $('site-form').elements[key].value = value;
-        },
+        getSettingsEtag: () => siteSettings?.etag ?? null,
+        restored: (result) => siteSettings?.load(result),
       });
     })
     .catch(() => {
