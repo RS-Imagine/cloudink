@@ -247,6 +247,38 @@ html[data-cloudink-admin] {
   min-width: 0;
   max-width: 100%;
 }
+#publication-status {
+  display: contents;
+}
+#app-view[data-view='editor'] .studio-masthead {
+  height: auto;
+  flex-wrap: wrap;
+}
+#editor-status-slot {
+  display: none;
+  flex: 0 0 100%;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding-bottom: 8px;
+}
+#editor-status-slot:has(
+  #save-post-feedback:not([hidden]),
+  #publish-banner:not([hidden], [data-tone='success']),
+  #cancel-publish:not([hidden])
+) {
+  display: flex;
+}
+#editor-status-slot #publish-banner[data-tone='success'] {
+  display: none;
+}
+#editor-status-slot :is(#save-post-feedback, #publish-banner) {
+  flex: 1 1 240px;
+  margin: 0;
+  padding: 4px 0;
+  font-size: 12px;
+  line-height: 1.5;
+}
 .publishing-summary #publish-banner {
   margin: 0;
   padding: 0;
@@ -548,12 +580,11 @@ html[data-cloudink-admin] {
   font-size: 12px;
   border: 0;
   border-radius: 18px;
+}
+.context-actions button:not(.primary),
+.context-public {
   background: var(--ci-container);
   color: var(--ci-text);
-}
-.context-actions button.primary {
-  background: var(--ci-primary);
-  color: var(--ci-on-primary);
 }
 .selected-post-context dl {
   margin: 18px 0 0;
@@ -630,11 +661,9 @@ html[data-cloudink-admin] {
   padding: 9px 16px;
   border: 0;
   border-radius: 20px;
-  background: var(--ci-container);
 }
-.editor-toolbar .toolbar-actions button.primary {
-  background: var(--ci-primary);
-  color: var(--ci-on-primary);
+.editor-toolbar .toolbar-actions button:not(.primary) {
+  background: var(--ci-container);
 }
 .editor-toolbar .editor-save-status {
   font-size: 10px;

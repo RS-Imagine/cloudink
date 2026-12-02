@@ -34,12 +34,15 @@ export function mountStudioShell() {
   const metadataHome = document.createComment('article information');
   information.before(metadataHome);
   const maintenance = $('publishing-summary');
+  const publication = $('publication-status');
   function placeMaintenance() {
     const view = $('app-view').dataset.view;
     maintenance.hidden = !['home', 'posts', 'settings'].includes(view);
     $(view === 'settings' ? 'settings-maintenance-slot' : 'manage-maintenance-slot').append(
       maintenance,
     );
+    const status = view === 'editor' ? $('editor-status-slot') : maintenance;
+    if (publication.parentElement !== status) status.prepend(publication);
   }
   function restoreMetadata() {
     metadataHome.after(information);

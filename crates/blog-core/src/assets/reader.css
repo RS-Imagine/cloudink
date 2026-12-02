@@ -983,3 +983,14 @@
     display: none;
   }
 }
+
+/* Keep the syntax accents legible against both reader background styles. */
+:root:not([data-theme='dark']) .hljs :is(.hljs-built_in, .hljs-symbol) {
+  color: #b14c00;
+}
+:root:not([data-theme='dark']) .hljs .hljs-addition {
+  color: #1a7f37;
+}
+:root[data-theme='dark'] .hljs .hljs-section {
+  color: #58a6ff;
+}

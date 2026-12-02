@@ -120,3 +120,4 @@ export function configureHomeIllustration({ api, notice }) {
 }
 
 export { configureSiteIcon } from './site-icon.js';
+export { configureSiteSettings } from './site-settings.js';

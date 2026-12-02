@@ -35,7 +35,8 @@
     handle.setAttribute('aria-description', '上下方向键调整面板，Esc 关闭');
     if (!surface.id) surface.id = 'ci-sheet-' + ++sequence;
     handle.setAttribute('aria-controls', surface.id);
-    (surface.querySelector('[data-sheet-header]') || surface).prepend(handle);
+    const header = surface.querySelector('[data-sheet-header]');
+    (header || surface).prepend(handle);
     let height = 1,
       peek = 0,
       position = 0,
@@ -45,9 +46,37 @@
       suppressUntil = 0,
       completion = null,
       resizeFrame = 0,
-      pendingHeight = 0;
+      pendingHeight = 0,
+      focusFrame = 0;
     const originalTranslate = surface.style.translate;
     const native = typeof surface.showModal === 'function';
+    function revealFocus() {
+      if (phase !== 'rest' || surface.dataset.sheet !== 'list' || focusFrame) return;
+      focusFrame = requestAnimationFrame(() => {
+        focusFrame = 0;
+        const item = doc.activeElement;
+        if (
+          phase !== 'rest' ||
+          item === handle ||
+          !surface.contains(item) ||
+          !item.matches(':focus-visible')
+        )
+          return;
+        const viewportTop = env.visualViewport?.offsetTop || 0;
+        const panel = surface.getBoundingClientRect();
+        const rect = item.getBoundingClientRect();
+        const top = Math.max(
+          viewportTop,
+          panel.top,
+          (header || handle).getBoundingClientRect().bottom,
+        );
+        const bottom = Math.min(viewportTop + viewportHeight(), panel.bottom);
+        const offset =
+          rect.top < top + 6 ? rect.top - top - 6 : Math.max(0, rect.bottom - bottom + 6);
+        if (offset && target > 0) moveTo(0);
+        else if (offset) surface.scrollTop += offset;
+      });
+    }
     function label() {
       const expanded = target === 0;
       const toggle = peek && !dismissOnActivate;
@@ -78,6 +107,7 @@
           phase = 'rest';
           surface.style.setProperty('--ci-sheet-reserve', Math.max(0, target * height) + 'px');
           label();
+          revealFocus();
         }
       },
     });
@@ -187,6 +217,8 @@
         observer?.disconnect();
         if (resizeFrame) cancelAnimationFrame(resizeFrame);
         resizeFrame = 0;
+        if (focusFrame) cancelAnimationFrame(focusFrame);
+        focusFrame = 0;
         active.delete(record);
         phase = 'idle';
         completion = null;
@@ -211,6 +243,7 @@
           phase !== 'closing'
         )
           moveTo(0);
+        if (resized) revealFocus();
       },
       get resizePending() {
         return !!resizeFrame;
@@ -231,6 +264,7 @@
       },
     };
     records.set(surface, record);
+    surface.addEventListener('focusin', revealFocus, { signal });
     handle.addEventListener(
       'pointerdown',
       (event) => {

@@ -465,6 +465,23 @@ dialog.search-modal .search-input {
 .search-results li + li {
   border-top: 1px solid var(--ci-divider);
 }
+@media (min-width: 760px) and (max-height: 420px) {
+  dialog.search-modal .search-content {
+    overscroll-behavior: contain;
+    scroll-padding-block-start: 48px;
+  }
+  .search-heading {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 1;
+    background: var(--ci-elevated);
+  }
+  .search-results {
+    flex: none;
+    max-height: none;
+    overflow: visible;
+  }
+}
 .search-results .search-result-item {
   display: block;
   padding: 14px 12px;
